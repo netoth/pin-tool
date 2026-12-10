@@ -1,0 +1,878 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, MoreHorizontal, Plus, Scissors, Share2, Pin as PinIcon, Trash2 } from 'lucide-react';
+import type { Board, Edge, Endpoint, Pin, Win } from '../types';
+import {
+  DEFAULT_WINDOW_WIDTH,
+  GRID,
+  createPin,
+  createWindow,
+  db,
+  deleteEdge,
+  deleteNoteCascade,
+  deletePinCascade,
+  deleteWindowCascade,
+  duplicateWindow,
+  savePinPosition,
+  saveWindowPosition,
+  toggleEdge,
+  updateBoardTitle,
+  updateWindowContent,
+} from '../db';
+import { BoardWindow } from '../components/BoardWindow';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { ShareDialog } from '../components/ShareDialog';
+import { IconButton } from '../components/IconButton';
+import { clamp, debounce, plural } from '../lib/format';
+import { toast } from '../lib/toast';
+
+type Tool = 'select' | 'pin' | 'scissors';
+
+/**
+ * The connection dot is a 32px hit area offset by -8px from the window's
+ * top-right corner (see `.win-dot` in styles.css). Accounting for the 1px
+ * window border, its visible center sits 9px inside the corner, so edges
+ * anchor to that point instead of the raw corner.
+ */
+const WIN_DOT_INSET = 9;
+
+interface ConnectState {
+  from: Endpoint;
+  x: number;
+  y: number;
+}
+
+type Gesture =
+  | { mode: 'pan'; pointerId: number; startX: number; startY: number; panX: number; panY: number; moved: boolean }
+  | { mode: 'pinch'; startDist: number; startScale: number; worldMid: { x: number; y: number }; ids: [number, number] }
+  | null;
+
+export function BoardPage() {
+  const { id = '' } = useParams();
+  const navigate = useNavigate();
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const boardMenuRef = useRef<HTMLDivElement>(null);
+
+  const [board, setBoard] = useState<Board | null>(null);
+  const [title, setTitle] = useState('');
+  const [wins, setWins] = useState<Win[]>([]);
+  const [pins, setPins] = useState<Pin[]>([]);
+  const [edges, setEdges] = useState<Edge[]>([]);
+
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [scale, setScale] = useState(1);
+  const [tool, setTool] = useState<Tool>('select');
+  const [selected, setSelected] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [confirmWin, setConfirmWin] = useState<Win | null>(null);
+  const [confirmBoard, setConfirmBoard] = useState(false);
+  const [boardMenuOpen, setBoardMenuOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [connect, setConnect] = useState<ConnectState | null>(null);
+  const [freshWins, setFreshWins] = useState<Set<string>>(() => new Set());
+  const [movingPin, setMovingPin] = useState<string | null>(null);
+  const [stack, setStack] = useState<string[]>([]);
+  const [ready, setReady] = useState(false);
+
+  const winsRef = useRef(wins);
+  const panRef = useRef(pan);
+  const scaleRef = useRef(scale);
+  const toolRef = useRef(tool);
+  const titleRef = useRef(title);
+  winsRef.current = wins;
+  panRef.current = pan;
+  scaleRef.current = scale;
+  toolRef.current = tool;
+  titleRef.current = title;
+
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const gestureRef = useRef<Gesture>(null);
+  const pendingSaves = useRef(new Map<string, { timer: number; win: Win }>());
+  const bootRef = useRef(false);
+
+  const saveTitle = useRef(debounce((boardId: string, value: string) => {
+    updateBoardTitle(boardId, value).catch(() => toast('Не удалось сохранить название', 'error'));
+  }, 400));
+
+  const saveView = useRef(
+    debounce((boardId: string, p: { x: number; y: number }, s: number) => {
+      try {
+        localStorage.setItem(`pt:view:${boardId}`, JSON.stringify({ ...p, scale: s }));
+      } catch {
+        /* ignore */
+      }
+    }, 300),
+  );
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const loaded = await db.notes.get(id);
+      if (!alive) return;
+      if (!loaded || loaded.deletedAt || loaded.kind !== 'board') {
+        navigate('/', { replace: true });
+        return;
+      }
+      const [w, p, e] = await Promise.all([
+        db.windows.where('boardId').equals(id).toArray(),
+        db.pins.where('boardId').equals(id).toArray(),
+        db.edges.where('boardId').equals(id).toArray(),
+      ]);
+      if (!alive) return;
+      const liveWins = w.filter((x) => !x.deletedAt);
+      const liveIds = new Set(liveWins.map((x) => x.id));
+      let savedOrder: string[] = [];
+      try {
+        const raw = localStorage.getItem(`pt:stack:${id}`);
+        const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+        if (Array.isArray(parsed)) {
+          savedOrder = parsed.filter((x): x is string => typeof x === 'string' && liveIds.has(x));
+        }
+      } catch {
+        /* ignore */
+      }
+      const rest = [...liveWins]
+        .sort((a, b) => a.updatedAt - b.updatedAt)
+        .map((x) => x.id)
+        .filter((x) => !savedOrder.includes(x));
+      setBoard(loaded);
+      setTitle(loaded.title);
+      setWins(liveWins);
+      setStack([...new Set([...savedOrder, ...rest])]);
+      setPins(p.filter((x) => !x.deletedAt));
+      setEdges(e.filter((x) => !x.deletedAt));
+      setReady(true);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [id, navigate]);
+
+  // center view once the board is mounted
+  useEffect(() => {
+    if (!ready || bootRef.current) return;
+    bootRef.current = true;
+    const el = viewportRef.current;
+    if (!el) return;
+    try {
+      const raw = localStorage.getItem(`pt:view:${id}`);
+      if (raw) {
+        const saved = JSON.parse(raw) as { x: number; y: number; scale: number };
+        if (typeof saved.x === 'number' && typeof saved.y === 'number' && typeof saved.scale === 'number') {
+          setPan({ x: saved.x, y: saved.y });
+          setScale(saved.scale);
+          return;
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    setPan({ x: Math.round(el.clientWidth / 2), y: Math.round(el.clientHeight / 2) });
+  }, [ready, id]);
+
+  useEffect(() => {
+    if (!ready) return;
+    saveView.current(id, pan, scale);
+  }, [pan, scale, ready, id]);
+
+  useEffect(() => {
+    if (!ready) return;
+    try {
+      localStorage.setItem(`pt:stack:${id}`, JSON.stringify(stack));
+    } catch {
+      /* ignore */
+    }
+  }, [stack, ready, id]);
+
+  useEffect(() => {
+    if (!boardMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!boardMenuRef.current?.contains(e.target as Node)) setBoardMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [boardMenuOpen]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const wx = (e.clientX - rect.left - panRef.current.x) / scaleRef.current;
+      const wy = (e.clientY - rect.top - panRef.current.y) / scaleRef.current;
+      const next = Math.round(clamp(scaleRef.current * Math.exp(-e.deltaY * 0.0012), 0.35, 2.2) * 100) / 100;
+      setScale(next);
+      setPan({ x: e.clientX - rect.left - wx * next, y: e.clientY - rect.top - wy * next });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [ready]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setTool('select');
+        setSelected(null);
+        setEditing(null);
+        setConnect(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      saveTitle.current.cancel();
+      if (board) updateBoardTitle(board.id, titleRef.current).catch(() => undefined);
+      for (const [winId, { win }] of pendingSaves.current) {
+        updateWindowContent(winId, { title: win.title, blocks: win.blocks, collapsed: win.collapsed }).catch(() => undefined);
+      }
+      pendingSaves.current.clear();
+    };
+  }, [board]);
+
+  const toWorld = (clientX: number, clientY: number) => {
+    const rect = viewportRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return {
+      x: (clientX - rect.left - panRef.current.x) / scaleRef.current,
+      y: (clientY - rect.top - panRef.current.y) / scaleRef.current,
+    };
+  };
+
+  const scheduleWindowSave = (winId: string, win: Win) => {
+    const current = pendingSaves.current.get(winId);
+    if (current) window.clearTimeout(current.timer);
+    const timer = window.setTimeout(() => {
+      pendingSaves.current.delete(winId);
+      updateWindowContent(winId, { title: win.title, blocks: win.blocks, collapsed: win.collapsed }).catch(() =>
+        toast('Не удалось сохранить окно', 'error'),
+      );
+    }, 450);
+    pendingSaves.current.set(winId, { timer, win });
+  };
+
+  const patchWin = (winId: string, patch: Partial<Pick<Win, 'title' | 'blocks' | 'collapsed'>>) => {
+    const current = winsRef.current.find((w) => w.id === winId);
+    if (!current) return;
+    const next = { ...current, ...patch };
+    setWins((prev) => prev.map((w) => (w.id === winId ? next : w)));
+    scheduleWindowSave(winId, next);
+  };
+
+  /* ---------------------------- pointer pan / zoom --------------------------- */
+
+  const onCanvasPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const el = viewportRef.current;
+    if (!el) return;
+    el.setPointerCapture(e.pointerId);
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.current.size === 1) {
+      gestureRef.current = {
+        mode: 'pan',
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        panX: panRef.current.x,
+        panY: panRef.current.y,
+        moved: false,
+      };
+    } else if (pointers.current.size === 2) {
+      const pts = [...pointers.current.values()];
+      const a = pts[0];
+      const b = pts[1];
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      gestureRef.current = {
+        mode: 'pinch',
+        startDist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+        startScale: scaleRef.current,
+        worldMid: toWorld(mid.x, mid.y),
+        ids: [...pointers.current.keys()] as [number, number],
+      };
+    }
+  };
+
+  const onCanvasPointerMove = (e: React.PointerEvent) => {
+    if (!pointers.current.has(e.pointerId)) return;
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const g = gestureRef.current;
+    if (!g) return;
+
+    if (g.mode === 'pan' && pointers.current.size === 1) {
+      const dx = e.clientX - g.startX;
+      const dy = e.clientY - g.startY;
+      if (Math.abs(dx) + Math.abs(dy) > 4) g.moved = true;
+      setPan({ x: g.panX + dx, y: g.panY + dy });
+      return;
+    }
+
+    if (g.mode === 'pinch' && pointers.current.size >= 2) {
+      const pts = [...pointers.current.values()];
+      const a = pts[0];
+      const b = pts[1];
+      const rect = viewportRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+      const next = Math.round(clamp(g.startScale * (dist / g.startDist), 0.35, 2.2) * 100) / 100;
+      setScale(next);
+      setPan({ x: mid.x - rect.left - g.worldMid.x * next, y: mid.y - rect.top - g.worldMid.y * next });
+    }
+  };
+
+  const onCanvasPointerUp = (e: React.PointerEvent) => {
+    if (!pointers.current.has(e.pointerId)) return;
+    pointers.current.delete(e.pointerId);
+    const g = gestureRef.current;
+    if (!g) return;
+
+    if (g.mode === 'pan' && g.pointerId === e.pointerId) {
+      if (!g.moved) {
+        if (toolRef.current === 'pin') {
+          const world = toWorld(e.clientX, e.clientY);
+          const gx = Math.round(world.x / GRID);
+          const gy = Math.round(world.y / GRID);
+          createPin(id, gx, gy).then((pin) => {
+            if (pin) {
+              setPins((prev) => [...prev, pin]);
+              toast('Пин поставлен');
+            }
+          });
+        } else if (toolRef.current === 'select') {
+          setSelected(null);
+          setEditing(null);
+        }
+      }
+      gestureRef.current = null;
+      return;
+    }
+
+    if (g.mode === 'pinch') {
+      if (pointers.current.size === 1) {
+        const [pointerId, pos] = [...pointers.current.entries()][0];
+        gestureRef.current = {
+          mode: 'pan',
+          pointerId,
+          startX: pos.x,
+          startY: pos.y,
+          panX: panRef.current.x,
+          panY: panRef.current.y,
+          moved: true,
+        };
+      } else if (pointers.current.size === 0) {
+        gestureRef.current = null;
+      }
+    }
+  };
+
+  /* ------------------------------- window drag ------------------------------ */
+
+  const onBarDown = (e: React.PointerEvent, win: Win) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.stopPropagation();
+    const start = { x: e.clientX, y: e.clientY, wx: win.x, wy: win.y };
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - start.x) / scaleRef.current;
+      const dy = (ev.clientY - start.y) / scaleRef.current;
+      const nx = Math.round((start.wx + dx) / GRID) * GRID;
+      const ny = Math.round((start.wy + dy) / GRID) * GRID;
+      setWins((prev) => prev.map((w) => (w.id === win.id ? { ...w, x: nx, y: ny } : w)));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      const current = winsRef.current.find((w) => w.id === win.id);
+      if (current) saveWindowPosition(current, current.x, current.y).catch(() => toast('Не удалось сохранить', 'error'));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up, { once: true });
+  };
+
+  /* ------------------------------ connections ------------------------------- */
+
+  const nodePosition = (endpoint: Endpoint): { x: number; y: number } | null => {
+    if (endpoint.kind === 'window') {
+      const win = wins.find((w) => w.id === endpoint.id);
+      return win ? { x: win.x + win.width - WIN_DOT_INSET, y: win.y + WIN_DOT_INSET } : null;
+    }
+    const pin = pins.find((p) => p.id === endpoint.id);
+    return pin ? { x: pin.gx * GRID, y: pin.gy * GRID } : null;
+  };
+
+  const beginConnectDrag = (from: Endpoint, clientX: number, clientY: number) => {
+    const start = nodePosition(from);
+    if (!start) return;
+    const origin = toWorld(clientX, clientY);
+    setConnect({ from, x: origin.x, y: origin.y });
+
+    const move = (ev: PointerEvent) => {
+      const world = toWorld(ev.clientX, ev.clientY);
+      setConnect({ from, x: world.x, y: world.y });
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setConnect(null);
+      const el = document.elementFromPoint(ev.clientX, ev.clientY);
+      const targetEl = el?.closest('[data-node]') as HTMLElement | null;
+      const node = targetEl?.dataset.node;
+      if (!node) return;
+      const [kind, targetId] = node.split(':');
+      if (!targetId) return;
+      const target: Endpoint = { kind: kind === 'w' ? 'window' : 'pin', id: targetId };
+      if (target.kind === from.kind && target.id === from.id) return;
+      toggleEdge(id, from, target)
+        .then(async (result) => {
+          if (result === 'ignored') return;
+          const next = await db.edges.where('boardId').equals(id).toArray();
+          setEdges(next.filter((x) => !x.deletedAt));
+          toast(result === 'added' ? 'Связь создана' : 'Связь убрана');
+        })
+        .catch(() => toast('Не удалось изменить связь', 'error'));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up, { once: true });
+  };
+
+  const startConnect = (from: Endpoint, e: React.PointerEvent) => {
+    if (toolRef.current === 'scissors') return;
+    e.stopPropagation();
+    beginConnectDrag(from, e.clientX, e.clientY);
+  };
+
+  /* -------------------------------- pin drag -------------------------------- */
+
+  const beginPinDrag = (pin: Pin, startX: number, startY: number) => {
+    const startWorld = toWorld(startX, startY);
+    const offsetX = startWorld.x - pin.gx * GRID;
+    const offsetY = startWorld.y - pin.gy * GRID;
+    let lastGx = pin.gx;
+    let lastGy = pin.gy;
+    setMovingPin(pin.id);
+
+    const move = (ev: PointerEvent) => {
+      const world = toWorld(ev.clientX, ev.clientY);
+      const gx = Math.round((world.x - offsetX) / GRID);
+      const gy = Math.round((world.y - offsetY) / GRID);
+      if (gx === lastGx && gy === lastGy) return;
+      lastGx = gx;
+      lastGy = gy;
+      setPins((prev) => prev.map((p) => (p.id === pin.id ? { ...p, gx, gy } : p)));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      setMovingPin(null);
+      if (lastGx !== pin.gx || lastGy !== pin.gy) {
+        savePinPosition(pin, lastGx, lastGy).catch(() => toast('Не удалось переместить пин', 'error'));
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up, { once: true });
+    window.addEventListener('pointercancel', up, { once: true });
+  };
+
+  const onPinPointerDown = (e: React.PointerEvent, pin: Pin) => {
+    e.stopPropagation();
+    if (toolRef.current === 'scissors') return;
+
+    // Mouse: left button draws a line, right button moves the pin.
+    if (e.pointerType === 'mouse') {
+      if (e.button === 2) {
+        e.preventDefault();
+        beginPinDrag(pin, e.clientX, e.clientY);
+      } else if (e.button === 0) {
+        beginConnectDrag({ kind: 'pin', id: pin.id }, e.clientX, e.clientY);
+      }
+      return;
+    }
+
+    // Touch/pen: hold to move, drag right away to draw a line.
+    let lastX = e.clientX;
+    let lastY = e.clientY;
+    let activated = false;
+    let connecting = false;
+
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    const timer = window.setTimeout(() => {
+      activated = true;
+      cleanup();
+      navigator.vibrate?.(12);
+      beginPinDrag(pin, lastX, lastY);
+    }, 420);
+    const onMove = (ev: PointerEvent) => {
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      if (activated || connecting) return;
+      if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) > 8) {
+        connecting = true;
+        cleanup();
+        beginConnectDrag({ kind: 'pin', id: pin.id }, ev.clientX, ev.clientY);
+      }
+    };
+    const onUp = () => cleanup();
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp, { once: true });
+    window.addEventListener('pointercancel', onUp, { once: true });
+  };
+
+  const cutPin = (pin: Pin) => {
+    deletePinCascade(id, pin.id)
+      .then(() => {
+        setPins((prev) => prev.filter((p) => p.id !== pin.id));
+        setEdges((prev) =>
+          prev.filter((e) => !(e.a.kind === 'pin' && e.a.id === pin.id) && !(e.b.kind === 'pin' && e.b.id === pin.id)),
+        );
+        toast('Пин удалён');
+      })
+      .catch(() => toast('Не удалось удалить пин', 'error'));
+  };
+
+  const cutEdge = (edge: Edge) => {
+    deleteEdge(edge.id)
+      .then(() => {
+        setEdges((prev) => prev.filter((e) => e.id !== edge.id));
+        toast('Связь удалена');
+      })
+      .catch(() => toast('Не удалось удалить связь', 'error'));
+  };
+
+  /* -------------------------------- actions --------------------------------- */
+
+  const raiseWin = (winId: string) => {
+    setStack((prev) => {
+      if (prev[prev.length - 1] === winId) return prev;
+      return [...prev.filter((x) => x !== winId), winId];
+    });
+    setSelected(winId);
+    setEditing((prev) => (prev === winId ? prev : null));
+  };
+
+  const addWindow = async () => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const center = toWorld(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    const win = await createWindow(id, center.x - DEFAULT_WINDOW_WIDTH / 2, center.y - 80);
+    setWins((prev) => [...prev, win]);
+    setStack((prev) => [...prev, win.id]);
+    setSelected(win.id);
+    setEditing(win.id);
+    setTool('select');
+  };
+
+  const duplicateWin = async (win: Win) => {
+    const copy = await duplicateWindow(id, win.id);
+    if (copy) {
+      setWins((prev) => [...prev, copy]);
+      setStack((prev) => [...prev, copy.id]);
+      setSelected(copy.id);
+      setEditing(null);
+      setFreshWins((prev) => new Set(prev).add(copy.id));
+      toast('Окно продублировано');
+    }
+  };
+
+  const touchWin = (winId: string) => {
+    setFreshWins((prev) => {
+      if (!prev.has(winId)) return prev;
+      const next = new Set(prev);
+      next.delete(winId);
+      return next;
+    });
+  };
+
+  const removeWin = async () => {
+    if (!confirmWin) return;
+    const win = confirmWin;
+    await deleteWindowCascade(id, win.id);
+    setWins((prev) => prev.filter((w) => w.id !== win.id));
+    setStack((prev) => prev.filter((x) => x !== win.id));
+    setEdges((prev) =>
+      prev.filter((e) => !(e.a.kind === 'window' && e.a.id === win.id) && !(e.b.kind === 'window' && e.b.id === win.id)),
+    );
+    setConfirmWin(null);
+    setSelected(null);
+    setEditing(null);
+    toast('Окно удалено');
+  };
+
+  const removeBoard = async () => {
+    await deleteNoteCascade(id);
+    navigate('/', { replace: true });
+    toast('Доска удалена');
+  };
+
+  /* --------------------------------- render --------------------------------- */
+
+  const edgeShapes = useMemo(() => {
+    const winMap = new Map(wins.map((w) => [w.id, w]));
+    const pinMap = new Map(pins.map((p) => [p.id, p]));
+    const pos = (endpoint: Endpoint) => {
+      if (endpoint.kind === 'window') {
+        const w = winMap.get(endpoint.id);
+        return w ? { x: w.x + w.width - WIN_DOT_INSET, y: w.y + WIN_DOT_INSET } : null;
+      }
+      const p = pinMap.get(endpoint.id);
+      return p ? { x: p.gx * GRID, y: p.gy * GRID } : null;
+    };
+    return edges
+      .map((edge) => {
+        const a = pos(edge.a);
+        const b = pos(edge.b);
+        return a && b ? { edge, a, b } : null;
+      })
+      .filter((x): x is { edge: Edge; a: { x: number; y: number }; b: { x: number; y: number } } => Boolean(x));
+  }, [edges, wins, pins]);
+
+  // Windows are painted in DOM order, so the last entry in `stack` is on top.
+  const orderedWins = useMemo(() => {
+    const byId = new Map(wins.map((w) => [w.id, w]));
+    const seen = new Set<string>();
+    const result: Win[] = [];
+    for (const winId of stack) {
+      const win = byId.get(winId);
+      if (win) {
+        result.push(win);
+        seen.add(winId);
+      }
+    }
+    for (const win of wins) {
+      if (!seen.has(win.id)) result.push(win);
+    }
+    return result;
+  }, [wins, stack]);
+
+  const gridSize = GRID * scale;
+  const gridStyle: React.CSSProperties = {
+    backgroundImage:
+      'linear-gradient(to right, #191919 1px, transparent 1px), linear-gradient(to bottom, #191919 1px, transparent 1px), linear-gradient(to right, #222 1px, transparent 1px), linear-gradient(to bottom, #222 1px, transparent 1px)',
+    backgroundSize: `${gridSize}px ${gridSize}px, ${gridSize}px ${gridSize}px, ${gridSize * 5}px ${gridSize * 5}px, ${gridSize * 5}px ${gridSize * 5}px`,
+    backgroundPosition: `${pan.x}px ${pan.y}px, ${pan.x}px ${pan.y}px, ${pan.x}px ${pan.y}px, ${pan.x}px ${pan.y}px`,
+  };
+
+  if (!board) {
+    return <div className="page page-loading">Загрузка…</div>;
+  }
+
+  return (
+    <div className={`board-page tool-${tool}`}>
+      <header className="topbar board-topbar">
+        <button className="icon-btn" onClick={() => navigate('/')} aria-label="Назад" title="Назад">
+          <ArrowLeft size={19} />
+        </button>
+        <input
+          className="board-title-input"
+          value={title}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            saveTitle.current(id, e.target.value);
+          }}
+          placeholder="Без названия"
+          aria-label="Название доски"
+        />
+        <div className="topbar-actions">
+          <div className="board-menu-wrap" ref={boardMenuRef}>
+            <button
+              className={`icon-btn ${boardMenuOpen ? 'is-active' : ''}`}
+              title="Меню доски"
+              aria-label="Меню доски"
+              aria-expanded={boardMenuOpen}
+              onClick={() => setBoardMenuOpen((v) => !v)}
+            >
+              <MoreHorizontal size={19} />
+            </button>
+            {boardMenuOpen && (
+              <div className="board-menu">
+                <div className="board-menu-head">
+                  <strong>{title.trim() || 'Без названия'}</strong>
+                  <span className="board-menu-meta">
+                    {wins.length} {plural(wins.length, 'окно', 'окна', 'окон')} · {pins.length}{' '}
+                    {plural(pins.length, 'пин', 'пина', 'пинов')} · {edges.length}{' '}
+                    {plural(edges.length, 'связь', 'связи', 'связей')}
+                  </span>
+                  <span className="muted small">Холст с окнами, пинами и связями</span>
+                </div>
+                <div className="board-menu-actions">
+                  <button
+                    className="board-menu-item"
+                    onClick={() => {
+                      setBoardMenuOpen(false);
+                      setShareOpen(true);
+                    }}
+                  >
+                    <Share2 size={16} strokeWidth={1.7} />
+                    <span>Поделиться</span>
+                  </button>
+                  <button
+                    className="board-menu-item is-danger"
+                    onClick={() => {
+                      setBoardMenuOpen(false);
+                      setConfirmBoard(true);
+                    }}
+                  >
+                    <Trash2 size={16} strokeWidth={1.7} />
+                    <span>Удалить</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <div className="board-stage">
+        <div
+          className="board-viewport"
+          ref={viewportRef}
+          style={gridStyle}
+          onPointerDown={onCanvasPointerDown}
+          onPointerMove={onCanvasPointerMove}
+          onPointerUp={onCanvasPointerUp}
+          onPointerCancel={onCanvasPointerUp}
+        >
+          <div className="world" style={{ transform: `translate(${Math.round(pan.x)}px, ${Math.round(pan.y)}px)` }}>
+            <div className="world-scale" style={{ zoom: scale }}>
+              <svg className="edge-layer" width="1" height="1" aria-hidden="true">
+                {edgeShapes.map(({ edge, a, b }) => (
+                  <g key={edge.id}>
+                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="edge-line" />
+                    {tool === 'scissors' && (
+                      <line
+                        x1={a.x}
+                        y1={a.y}
+                        x2={b.x}
+                        y2={b.y}
+                        className="edge-hit"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          cutEdge(edge);
+                        }}
+                      />
+                    )}
+                  </g>
+                ))}
+                {connect && (() => {
+                  const start = nodePosition(connect.from);
+                  if (!start) return null;
+                  return <line x1={start.x} y1={start.y} x2={connect.x} y2={connect.y} className="edge-line edge-temp" />;
+                })()}
+              </svg>
+
+              {orderedWins.map((win) => (
+                <BoardWindow
+                  key={win.id}
+                  win={win}
+                  selected={selected === win.id}
+                  editing={editing === win.id}
+                  highlighted={freshWins.has(win.id)}
+                  onRaise={() => raiseWin(win.id)}
+                  onBarDown={onBarDown}
+                  onDotDown={(e, w) => startConnect({ kind: 'window', id: w.id }, e)}
+                  onTouch={() => touchWin(win.id)}
+                  onSelect={() => {
+                    setSelected(win.id);
+                    setEditing(null);
+                  }}
+                  onEdit={() => {
+                    setSelected(win.id);
+                    setEditing(win.id);
+                    if (win.collapsed) patchWin(win.id, { collapsed: false });
+                  }}
+                  onDone={() => setEditing(null)}
+                  onDuplicate={() => duplicateWin(win)}
+                  onDelete={() => setConfirmWin(win)}
+                  onPatch={(patch) => patchWin(win.id, patch)}
+                  onToggleCollapse={() => patchWin(win.id, { collapsed: !win.collapsed })}
+                />
+              ))}
+
+              {pins.map((pin) => (
+                <button
+                  key={pin.id}
+                  className={`board-pin ${tool === 'scissors' ? 'is-cuttable' : ''} ${
+                    movingPin === pin.id ? 'is-moving' : ''
+                  }`}
+                  style={{ left: pin.gx * GRID - 15, top: pin.gy * GRID - 15 }}
+                  data-node={`p:${pin.id}`}
+                  title={
+                    tool === 'scissors'
+                      ? 'Удалить пин'
+                      : 'Потянуть — линия, ПКМ или долгое нажатие — переместить'
+                  }
+                  aria-label="Пин"
+                  onPointerDown={(e) => onPinPointerDown(e, pin)}
+                  onContextMenu={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (tool === 'scissors') cutPin(pin);
+                  }}
+                >
+                  <PinIcon size={17} strokeWidth={1.9} />
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {wins.length === 0 && pins.length === 0 && (
+            <div className="board-empty">
+              <p>Холст пуст</p>
+              <p className="muted small">Нажмите «＋», чтобы создать окно</p>
+            </div>
+          )}
+
+          {tool !== 'select' && (
+            <div className="board-hint">
+              {tool === 'pin' ? 'Кликните по точке сетки — поставится пин' : 'Нажмите на линию или пин, чтобы удалить'}
+            </div>
+          )}
+        </div>
+
+        <div className="board-tools" onPointerDown={(e) => e.stopPropagation()}>
+          <IconButton icon={Plus} label="Создать окно" size="lg" onClick={addWindow} />
+          <IconButton
+            icon={PinIcon}
+            label="Поставить пин"
+            active={tool === 'pin'}
+            onClick={() => setTool((t) => (t === 'pin' ? 'select' : 'pin'))}
+          />
+          <IconButton
+            icon={Scissors}
+            label="Ножницы"
+            active={tool === 'scissors'}
+            onClick={() => setTool((t) => (t === 'scissors' ? 'select' : 'scissors'))}
+          />
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmWin)}
+        title="Удалить окно?"
+        message={confirmWin ? `«${confirmWin.title || 'Окно'}» и все его связи будут удалены.` : ''}
+        onConfirm={removeWin}
+        onCancel={() => setConfirmWin(null)}
+      />
+      <ConfirmDialog
+        open={confirmBoard}
+        title="Удалить доску?"
+        message={`«${title || 'Без названия'}» и всё её содержимое будут удалены. Это действие нельзя отменить.`}
+        onConfirm={removeBoard}
+        onCancel={() => setConfirmBoard(false)}
+      />
+      <ShareDialog open={shareOpen} note={board ? { ...board, title } : null} onClose={() => setShareOpen(false)} />
+    </div>
+  );
+}

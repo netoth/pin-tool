@@ -1,0 +1,167 @@
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, ImagePlus, Plus, Trash2 } from 'lucide-react';
+import type { Block, Note } from '../types';
+import { db, deleteNoteCascade, newId, updateNote } from '../db';
+import { BlockEditor } from '../components/Blocks';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { importImage } from '../lib/images';
+import { debounce } from '../lib/format';
+import { toast } from '../lib/toast';
+
+export function NoteEditorPage() {
+  const { id = '' } = useParams();
+  const navigate = useNavigate();
+  const [loaded, setLoaded] = useState(false);
+  const [title, setTitle] = useState('');
+  const [blocks, setBlocks] = useState<Block[]>([]);
+  const [saving, setSaving] = useState<'saved' | 'saving'>('saved');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [importing, setImporting] = useState(false);
+
+  const titleRef = useRef(title);
+  const blocksRef = useRef(blocks);
+  const loadedRef = useRef(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  titleRef.current = title;
+  blocksRef.current = blocks;
+
+  const saveRef = useRef(
+    debounce((noteId: string, nextTitle: string, nextBlocks: Block[]) => {
+      updateNote(noteId, { title: nextTitle, blocks: nextBlocks })
+        .then(() => setSaving('saved'))
+        .catch(() => toast('Не удалось сохранить', 'error'));
+    }, 450),
+  );
+
+  useEffect(() => {
+    let alive = true;
+    db.notes.get(id).then((note) => {
+      if (!alive) return;
+      if (!note || note.deletedAt) {
+        navigate('/', { replace: true });
+        return;
+      }
+      if (note.kind === 'board') {
+        navigate(`/board/${note.id}`, { replace: true });
+        return;
+      }
+      setTitle(note.title);
+      setBlocks(note.blocks.length ? note.blocks : [{ id: newId(), type: 'text', text: '' }]);
+      loadedRef.current = true;
+      setLoaded(true);
+    });
+    return () => {
+      alive = false;
+      saveRef.current.cancel();
+      if (loadedRef.current) {
+        updateNote(id, { title: titleRef.current, blocks: blocksRef.current }).catch(() => undefined);
+      }
+    };
+  }, [id, navigate]);
+
+  const touch = () => setSaving('saving');
+
+  const changeTitle = (value: string) => {
+    setTitle(value);
+    touch();
+    saveRef.current(id, value, blocksRef.current);
+  };
+
+  const changeBlocks = (next: Block[]) => {
+    setBlocks(next);
+    touch();
+    saveRef.current(id, titleRef.current, next);
+  };
+
+  const addText = () => {
+    changeBlocks([...blocks, { id: newId(), type: 'text', text: '' }]);
+  };
+
+  const addImages = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setImporting(true);
+    const added: Block[] = [];
+    for (const file of Array.from(files)) {
+      try {
+        const meta = await importImage(file);
+        added.push({ id: newId(), type: 'image', imageId: meta.id });
+      } catch {
+        toast(`Не удалось добавить «${file.name}»`, 'error');
+      }
+    }
+    if (added.length) changeBlocks([...blocksRef.current, ...added]);
+    setImporting(false);
+    if (fileRef.current) fileRef.current.value = '';
+  };
+
+  const remove = async () => {
+    await deleteNoteCascade(id);
+    toast('Удалено');
+    navigate('/', { replace: true });
+  };
+
+  if (!loaded) {
+    return <div className="page page-loading">Загрузка…</div>;
+  }
+
+  return (
+    <div className="page editor-page">
+      <header className="topbar">
+        <button className="icon-btn" onClick={() => navigate('/')} aria-label="Назад" title="Назад">
+          <ArrowLeft size={19} />
+        </button>
+        <div className="topbar-title">
+          <span className={`save-dot ${saving === 'saving' ? 'is-saving' : ''}`} />
+          {saving === 'saving' ? 'Сохранение' : 'Сохранено'}
+        </div>
+        <div className="topbar-actions">
+          <button className="icon-btn" title="Добавить изображение" aria-label="Добавить изображение" onClick={() => fileRef.current?.click()}>
+            <ImagePlus size={19} />
+          </button>
+          <button className="icon-btn is-danger" title="Удалить" aria-label="Удалить" onClick={() => setConfirmDelete(true)}>
+            <Trash2 size={18} />
+          </button>
+        </div>
+      </header>
+
+      <div className="editor-shell">
+        <input
+          className="title-input"
+          value={title}
+          onChange={(e) => changeTitle(e.target.value)}
+          placeholder="Без названия"
+          aria-label="Название заметки"
+        />
+
+        <BlockEditor blocks={blocks} onChange={changeBlocks} placeholder="Текст заметки…" autoFocus />
+
+        <div className="editor-tools">
+          <button className="btn" onClick={addText}>
+            <Plus size={15} /> Текст
+          </button>
+          <button className="btn" onClick={() => fileRef.current?.click()} disabled={importing}>
+            <ImagePlus size={15} /> {importing ? 'Обработка…' : 'Изображение'}
+          </button>
+        </div>
+      </div>
+
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        onChange={(e) => addImages(e.target.files)}
+      />
+
+      <ConfirmDialog
+        open={confirmDelete}
+        title="Удалить заметку?"
+        message={`«${title || 'Без названия'}» будет удалена. Это действие нельзя отменить.`}
+        onConfirm={remove}
+        onCancel={() => setConfirmDelete(false)}
+      />
+    </div>
+  );
+}
