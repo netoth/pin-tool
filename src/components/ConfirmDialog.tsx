@@ -1,4 +1,5 @@
 import { Modal } from './Modal';
+import { useI18n } from '../i18n';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -13,10 +14,11 @@ export function ConfirmDialog({
   open,
   title,
   message,
-  confirmLabel = 'Удалить',
+  confirmLabel,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const { m } = useI18n();
   return (
     <Modal
       open={open}
@@ -25,10 +27,10 @@ export function ConfirmDialog({
       footer={
         <>
           <button className="btn" onClick={onCancel}>
-            Отмена
+            {m.common.cancel}
           </button>
           <button className="btn btn-danger" onClick={onConfirm} autoFocus>
-            {confirmLabel}
+            {confirmLabel ?? m.common.delete}
           </button>
         </>
       }

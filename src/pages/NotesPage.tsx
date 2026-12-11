@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Link2, NotebookPen, Pin, Plus } from 'lucide-react';
+import { Languages, Link2, NotebookPen, Pin, Plus } from 'lucide-react';
 import { db, createNote, deleteNoteCascade, duplicateNote } from '../db';
-import { plural } from '../lib/format';
+import { pluralize, useI18n, fill } from '../i18n';
 import { useLive } from '../lib/useLive';
 import type { NoteOrBoard } from '../types';
 import { NoteCard } from '../components/NoteCard';
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { LanguageDialog } from '../components/LanguageDialog';
 import { SyncDialog } from '../components/SyncDialog';
 import { ShareDialog } from '../components/ShareDialog';
 import { toast } from '../lib/toast';
@@ -16,8 +17,10 @@ type Filter = 'all' | 'note' | 'board';
 
 export function NotesPage() {
   const navigate = useNavigate();
+  const { m } = useI18n();
   const [filter, setFilter] = useState<Filter>('all');
   const [creating, setCreating] = useState(false);
+  const [langOpen, setLangOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [deleting, setDeleting] = useState<NoteOrBoard | null>(null);
   const [sharing, setSharing] = useState<NoteOrBoard | null>(null);
@@ -45,14 +48,14 @@ export function NotesPage() {
 
   const duplicate = async (note: NoteOrBoard) => {
     const copy = await duplicateNote(note.id);
-    if (copy) toast('Заметка продублирована');
+    if (copy) toast(m.notes.duplicateToast);
   };
 
   const remove = async () => {
     if (!deleting) return;
     await deleteNoteCascade(deleting.id);
     setDeleting(null);
-    toast('Удалено');
+    toast(m.notes.deletedToast);
   };
 
   return (
@@ -63,10 +66,13 @@ export function NotesPage() {
           <span>pin tool</span>
         </div>
         <div className="topbar-actions">
-          <button className="icon-btn" title="Связка устройств" aria-label="Связка устройств" onClick={() => setSyncOpen(true)}>
+          <button className="icon-btn" title={m.language.button} aria-label={m.language.button} onClick={() => setLangOpen(true)}>
+            <Languages size={19} strokeWidth={1.7} />
+          </button>
+          <button className="icon-btn" title={m.notes.sync} aria-label={m.notes.sync} onClick={() => setSyncOpen(true)}>
             <Link2 size={19} strokeWidth={1.7} />
           </button>
-          <button className="icon-btn icon-btn-accent" title="Создать" aria-label="Создать" onClick={() => setCreating(true)}>
+          <button className="icon-btn icon-btn-accent" title={m.common.create} aria-label={m.common.create} onClick={() => setCreating(true)}>
             <Plus size={21} strokeWidth={1.8} />
           </button>
         </div>
@@ -75,20 +81,22 @@ export function NotesPage() {
       <div className="content">
         <div className="list-head">
           <div>
-            <h1>Заметки</h1>
+            <h1>{m.notes.title}</h1>
             <p className="muted small">
-              {notes.length === 0 ? 'Пока пусто' : `${notes.length} ${plural(notes.length, 'запись', 'записи', 'записей')}`}
+              {notes.length === 0
+                ? m.notes.emptyCount
+                : `${notes.length} ${pluralize(notes.length, 'record')}`}
             </p>
           </div>
-          <div className="segmented" role="tablist" aria-label="Фильтр">
+          <div className="segmented" role="tablist" aria-label={m.notes.filter}>
             <button className={filter === 'all' ? 'is-active' : ''} onClick={() => setFilter('all')}>
-              Все
+              {m.notes.all}
             </button>
             <button className={filter === 'note' ? 'is-active' : ''} onClick={() => setFilter('note')}>
-              Заметки
+              {m.notes.notes}
             </button>
             <button className={filter === 'board' ? 'is-active' : ''} onClick={() => setFilter('board')}>
-              Пины
+              {m.notes.boards}
             </button>
           </div>
         </div>
@@ -98,10 +106,16 @@ export function NotesPage() {
             <div className="empty-icon">
               <Pin size={26} strokeWidth={1.4} />
             </div>
-            <h2>{filter === 'board' ? 'Досок пока нет' : filter === 'note' ? 'Заметок пока нет' : 'Здесь пока пусто'}</h2>
-            <p className="muted">Создайте заметку или доску с пинами.</p>
+            <h2>
+              {filter === 'board'
+                ? m.notes.emptyBoardsTitle
+                : filter === 'note'
+                  ? m.notes.emptyNotesTitle
+                  : m.notes.emptyAllTitle}
+            </h2>
+            <p className="muted">{m.notes.emptyAllText}</p>
             <button className="btn btn-primary" onClick={() => setCreating(true)}>
-              <Plus size={16} /> Создать
+              <Plus size={16} /> {m.notes.create}
             </button>
           </div>
         ) : (
@@ -129,19 +143,19 @@ export function NotesPage() {
         )}
       </div>
 
-      <button className="fab" onClick={() => setCreating(true)} aria-label="Создать заметку" title="Создать">
+      <button className="fab" onClick={() => setCreating(true)} aria-label={m.notes.fab} title={m.common.create}>
         <Plus size={24} strokeWidth={1.8} />
       </button>
 
-      <Modal open={creating} title="Создать" onClose={() => setCreating(false)}>
+      <Modal open={creating} title={m.notes.create} onClose={() => setCreating(false)}>
         <div className="create-options">
           <button className="create-option" onClick={() => create('note')}>
             <span className="create-option-icon">
               <NotebookPen size={22} strokeWidth={1.6} />
             </span>
             <span>
-              <strong>Заметка</strong>
-              <span className="muted small">Текст и изображения</span>
+              <strong>{m.notes.createNote}</strong>
+              <span className="muted small">{m.notes.createNoteHint}</span>
             </span>
           </button>
           <button className="create-option" onClick={() => create('board')}>
@@ -149,8 +163,8 @@ export function NotesPage() {
               <Pin size={22} strokeWidth={1.6} />
             </span>
             <span>
-              <strong>Пины</strong>
-              <span className="muted small">Холст с окнами и связями</span>
+              <strong>{m.notes.createBoard}</strong>
+              <span className="muted small">{m.notes.createBoardHint}</span>
             </span>
           </button>
         </div>
@@ -158,12 +172,17 @@ export function NotesPage() {
 
       <ConfirmDialog
         open={Boolean(deleting)}
-        title="Удалить заметку?"
-        message={deleting ? `«${deleting.title || 'Без названия'}» будет удалена. Это действие нельзя отменить.` : ''}
+        title={m.notes.deleteTitle}
+        message={
+          deleting
+            ? fill(m.notes.deleteMessage, { title: deleting.title || m.common.untitled })
+            : ''
+        }
         onConfirm={remove}
         onCancel={() => setDeleting(null)}
       />
 
+      <LanguageDialog open={langOpen} onClose={() => setLangOpen(false)} />
       <SyncDialog open={syncOpen} onClose={() => setSyncOpen(false)} />
       <ShareDialog open={Boolean(sharing)} note={sharing} onClose={() => setSharing(null)} />
     </div>

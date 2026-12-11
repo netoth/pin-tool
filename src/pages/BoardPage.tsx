@@ -23,8 +23,9 @@ import { BoardWindow } from '../components/BoardWindow';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ShareDialog } from '../components/ShareDialog';
 import { IconButton } from '../components/IconButton';
-import { clamp, debounce, plural } from '../lib/format';
+import { clamp, debounce } from '../lib/format';
 import { toast } from '../lib/toast';
+import { fill, messages, pluralize, useI18n } from '../i18n';
 
 type Tool = 'select' | 'pin' | 'scissors';
 
@@ -52,6 +53,7 @@ type Gesture =
 export function BoardPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
+  const { m } = useI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
   const boardMenuRef = useRef<HTMLDivElement>(null);
 
@@ -93,7 +95,7 @@ export function BoardPage() {
   const bootRef = useRef(false);
 
   const saveTitle = useRef(debounce((boardId: string, value: string) => {
-    updateBoardTitle(boardId, value).catch(() => toast('Не удалось сохранить название', 'error'));
+    updateBoardTitle(boardId, value).catch(() => toast(messages().board.saveTitleError, 'error'));
   }, 400));
 
   const saveView = useRef(
@@ -251,7 +253,7 @@ export function BoardPage() {
     const timer = window.setTimeout(() => {
       pendingSaves.current.delete(winId);
       updateWindowContent(winId, { title: win.title, blocks: win.blocks, collapsed: win.collapsed }).catch(() =>
-        toast('Не удалось сохранить окно', 'error'),
+        toast(messages().board.saveWindowError, 'error'),
       );
     }, 450);
     pendingSaves.current.set(winId, { timer, win });
@@ -342,7 +344,7 @@ export function BoardPage() {
           createPin(id, gx, gy).then((pin) => {
             if (pin) {
               setPins((prev) => [...prev, pin]);
-              toast('Пин поставлен');
+              toast(m.board.pinPlaced);
             }
           });
         } else if (toolRef.current === 'select') {
@@ -389,7 +391,7 @@ export function BoardPage() {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       const current = winsRef.current.find((w) => w.id === win.id);
-      if (current) saveWindowPosition(current, current.x, current.y).catch(() => toast('Не удалось сохранить', 'error'));
+      if (current) saveWindowPosition(current, current.x, current.y).catch(() => toast(m.board.saveError, 'error'));
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up, { once: true });
@@ -433,9 +435,9 @@ export function BoardPage() {
           if (result === 'ignored') return;
           const next = await db.edges.where('boardId').equals(id).toArray();
           setEdges(next.filter((x) => !x.deletedAt));
-          toast(result === 'added' ? 'Связь создана' : 'Связь убрана');
+          toast(result === 'added' ? m.board.connectionCreated : m.board.connectionRemoved);
         })
-        .catch(() => toast('Не удалось изменить связь', 'error'));
+        .catch(() => toast(m.board.connectionError, 'error'));
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up, { once: true });
@@ -472,7 +474,7 @@ export function BoardPage() {
       window.removeEventListener('pointercancel', up);
       setMovingPin(null);
       if (lastGx !== pin.gx || lastGy !== pin.gy) {
-        savePinPosition(pin, lastGx, lastGy).catch(() => toast('Не удалось переместить пин', 'error'));
+        savePinPosition(pin, lastGx, lastGy).catch(() => toast(m.board.pinMoveError, 'error'));
       }
     };
     window.addEventListener('pointermove', move);
@@ -537,18 +539,18 @@ export function BoardPage() {
         setEdges((prev) =>
           prev.filter((e) => !(e.a.kind === 'pin' && e.a.id === pin.id) && !(e.b.kind === 'pin' && e.b.id === pin.id)),
         );
-        toast('Пин удалён');
+        toast(m.board.pinDeleted);
       })
-      .catch(() => toast('Не удалось удалить пин', 'error'));
+      .catch(() => toast(m.board.pinDeleteError, 'error'));
   };
 
   const cutEdge = (edge: Edge) => {
     deleteEdge(edge.id)
       .then(() => {
         setEdges((prev) => prev.filter((e) => e.id !== edge.id));
-        toast('Связь удалена');
+        toast(m.board.connectionDeleted);
       })
-      .catch(() => toast('Не удалось удалить связь', 'error'));
+      .catch(() => toast(m.board.connectionDeleteError, 'error'));
   };
 
   /* -------------------------------- actions --------------------------------- */
@@ -583,7 +585,7 @@ export function BoardPage() {
       setSelected(copy.id);
       setEditing(null);
       setFreshWins((prev) => new Set(prev).add(copy.id));
-      toast('Окно продублировано');
+      toast(m.board.windowDuplicated);
     }
   };
 
@@ -608,13 +610,13 @@ export function BoardPage() {
     setConfirmWin(null);
     setSelected(null);
     setEditing(null);
-    toast('Окно удалено');
+    toast(m.board.windowDeleted);
   };
 
   const removeBoard = async () => {
     await deleteNoteCascade(id);
     navigate('/', { replace: true });
-    toast('Доска удалена');
+    toast(m.board.boardDeleted);
   };
 
   /* --------------------------------- render --------------------------------- */
@@ -666,13 +668,13 @@ export function BoardPage() {
   };
 
   if (!board) {
-    return <div className="page page-loading">Загрузка…</div>;
+    return <div className="page page-loading">{m.board.loading}</div>;
   }
 
   return (
     <div className={`board-page tool-${tool}`}>
       <header className="topbar board-topbar">
-        <button className="icon-btn" onClick={() => navigate('/')} aria-label="Назад" title="Назад">
+        <button className="icon-btn" onClick={() => navigate('/')} aria-label={m.common.back} title={m.common.back}>
           <ArrowLeft size={19} />
         </button>
         <input
@@ -682,15 +684,15 @@ export function BoardPage() {
             setTitle(e.target.value);
             saveTitle.current(id, e.target.value);
           }}
-          placeholder="Без названия"
-          aria-label="Название доски"
+          placeholder={m.board.titlePlaceholder}
+          aria-label={m.board.titleLabel}
         />
         <div className="topbar-actions">
           <div className="board-menu-wrap" ref={boardMenuRef}>
             <button
               className={`icon-btn ${boardMenuOpen ? 'is-active' : ''}`}
-              title="Меню доски"
-              aria-label="Меню доски"
+              title={m.board.menu}
+              aria-label={m.board.menu}
               aria-expanded={boardMenuOpen}
               onClick={() => setBoardMenuOpen((v) => !v)}
             >
@@ -699,13 +701,12 @@ export function BoardPage() {
             {boardMenuOpen && (
               <div className="board-menu">
                 <div className="board-menu-head">
-                  <strong>{title.trim() || 'Без названия'}</strong>
+                  <strong>{title.trim() || m.common.untitled}</strong>
                   <span className="board-menu-meta">
-                    {wins.length} {plural(wins.length, 'окно', 'окна', 'окон')} · {pins.length}{' '}
-                    {plural(pins.length, 'пин', 'пина', 'пинов')} · {edges.length}{' '}
-                    {plural(edges.length, 'связь', 'связи', 'связей')}
+                    {wins.length} {pluralize(wins.length, 'window')} · {pins.length}{' '}
+                    {pluralize(pins.length, 'pin')} · {edges.length} {pluralize(edges.length, 'edge')}
                   </span>
-                  <span className="muted small">Холст с окнами, пинами и связями</span>
+                  <span className="muted small">{m.board.menuDescription}</span>
                 </div>
                 <div className="board-menu-actions">
                   <button
@@ -716,7 +717,7 @@ export function BoardPage() {
                     }}
                   >
                     <Share2 size={16} strokeWidth={1.7} />
-                    <span>Поделиться</span>
+                    <span>{m.common.share}</span>
                   </button>
                   <button
                     className="board-menu-item is-danger"
@@ -726,7 +727,7 @@ export function BoardPage() {
                     }}
                   >
                     <Trash2 size={16} strokeWidth={1.7} />
-                    <span>Удалить</span>
+                    <span>{m.common.delete}</span>
                   </button>
                 </div>
               </div>
@@ -813,12 +814,8 @@ export function BoardPage() {
                   }`}
                   style={{ left: pin.gx * GRID - 15, top: pin.gy * GRID - 15 }}
                   data-node={`p:${pin.id}`}
-                  title={
-                    tool === 'scissors'
-                      ? 'Удалить пин'
-                      : 'Потянуть — линия, ПКМ или долгое нажатие — переместить'
-                  }
-                  aria-label="Пин"
+                  title={tool === 'scissors' ? m.board.deletePin : m.board.pinTooltip}
+                  aria-label={m.board.pin}
                   onPointerDown={(e) => onPinPointerDown(e, pin)}
                   onContextMenu={(e) => e.preventDefault()}
                   onClick={(e) => {
@@ -834,29 +831,29 @@ export function BoardPage() {
 
           {wins.length === 0 && pins.length === 0 && (
             <div className="board-empty">
-              <p>Холст пуст</p>
-              <p className="muted small">Нажмите «＋», чтобы создать окно</p>
+              <p>{m.board.emptyTitle}</p>
+              <p className="muted small">{m.board.emptyHint}</p>
             </div>
           )}
 
           {tool !== 'select' && (
             <div className="board-hint">
-              {tool === 'pin' ? 'Кликните по точке сетки — поставится пин' : 'Нажмите на линию или пин, чтобы удалить'}
+              {tool === 'pin' ? m.board.toolPinHint : m.board.toolCutHint}
             </div>
           )}
         </div>
 
         <div className="board-tools" onPointerDown={(e) => e.stopPropagation()}>
-          <IconButton icon={Plus} label="Создать окно" size="lg" onClick={addWindow} />
+          <IconButton icon={Plus} label={m.board.createWindow} size="lg" onClick={addWindow} />
           <IconButton
             icon={PinIcon}
-            label="Поставить пин"
+            label={m.board.placePin}
             active={tool === 'pin'}
             onClick={() => setTool((t) => (t === 'pin' ? 'select' : 'pin'))}
           />
           <IconButton
             icon={Scissors}
-            label="Ножницы"
+            label={m.board.scissors}
             active={tool === 'scissors'}
             onClick={() => setTool((t) => (t === 'scissors' ? 'select' : 'scissors'))}
           />
@@ -865,15 +862,19 @@ export function BoardPage() {
 
       <ConfirmDialog
         open={Boolean(confirmWin)}
-        title="Удалить окно?"
-        message={confirmWin ? `«${confirmWin.title || 'Окно'}» и все его связи будут удалены.` : ''}
+        title={m.board.deleteWindowTitle}
+        message={
+          confirmWin
+            ? fill(m.board.deleteWindowMessage, { title: confirmWin.title || m.window.defaultTitle })
+            : ''
+        }
         onConfirm={removeWin}
         onCancel={() => setConfirmWin(null)}
       />
       <ConfirmDialog
         open={confirmBoard}
-        title="Удалить доску?"
-        message={`«${title || 'Без названия'}» и всё её содержимое будут удалены. Это действие нельзя отменить.`}
+        title={m.board.deleteBoardTitle}
+        message={fill(m.board.deleteBoardMessage, { title: title || m.common.untitled })}
         onConfirm={removeBoard}
         onCancel={() => setConfirmBoard(false)}
       />

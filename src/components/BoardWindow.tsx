@@ -4,6 +4,7 @@ import type { Block, Win } from '../types';
 import { firstWords } from '../lib/format';
 import { importImage } from '../lib/images';
 import { toast } from '../lib/toast';
+import { fill, useI18n } from '../i18n';
 import { BlockEditor, BlockView } from './Blocks';
 import { newId } from '../db';
 
@@ -42,13 +43,14 @@ export function BoardWindow({
   onPatch,
   onToggleCollapse,
 }: BoardWindowProps) {
+  const { m } = useI18n();
   const fileRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [importing, setImporting] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
   const title = win.title.trim();
-  const collapsedLabel = title || firstWords(win.blocks, 6) || 'Окно';
+  const collapsedLabel = title || firstWords(win.blocks, 6) || m.window.defaultTitle;
   const hasContent =
     win.blocks.some((b) => b.type === 'image') || win.blocks.some((b) => b.type === 'text' && b.text.trim());
 
@@ -65,7 +67,7 @@ export function BoardWindow({
         const meta = await importImage(file);
         added.push({ id: newId(), type: 'image', imageId: meta.id });
       } catch {
-        toast(`Не удалось добавить «${file.name}»`, 'error');
+        toast(fill(m.window.addImageError, { name: file.name }), 'error');
       }
     }
     if (added.length) onPatch({ blocks: [...win.blocks, ...added] });
@@ -104,8 +106,8 @@ export function BoardWindow({
           <>
             <button
               className="win-collapse"
-              title={win.collapsed ? 'Развернуть' : 'Свернуть'}
-              aria-label={win.collapsed ? 'Развернуть' : 'Свернуть'}
+              title={win.collapsed ? m.window.expand : m.window.collapse}
+              aria-label={win.collapsed ? m.window.expand : m.window.collapse}
               onPointerDown={(e) => e.stopPropagation()}
               onDoubleClick={(e) => e.stopPropagation()}
               onClick={(e) => {
@@ -117,8 +119,8 @@ export function BoardWindow({
             </button>
             <button
               className="win-menu-trigger"
-              title="Меню окна"
-              aria-label="Меню окна"
+              title={m.window.menu}
+              aria-label={m.window.menu}
               aria-expanded={menuOpen}
               onPointerDown={(e) => e.stopPropagation()}
               onDoubleClick={(e) => e.stopPropagation()}
@@ -136,8 +138,8 @@ export function BoardWindow({
 
       <button
         className="win-dot"
-        aria-label="Потянуть связь"
-        title="Потянуть связь к другому окну или пину"
+        aria-label={m.window.pullConnection}
+        title={m.window.pullConnectionTitle}
         onPointerDown={(e) => {
           e.stopPropagation();
           onDotDown(e, win);
@@ -150,8 +152,8 @@ export function BoardWindow({
         <div className="win-menu" ref={menuRef} onPointerDown={(e) => e.stopPropagation()}>
           <button
             className="icon-btn"
-            title="Редактировать"
-            aria-label="Редактировать"
+            title={m.common.edit}
+            aria-label={m.common.edit}
             onClick={(e) => {
               e.stopPropagation();
               setMenuOpen(false);
@@ -162,8 +164,8 @@ export function BoardWindow({
           </button>
           <button
             className="icon-btn"
-            title="Дублировать"
-            aria-label="Дублировать"
+            title={m.common.duplicate}
+            aria-label={m.common.duplicate}
             onClick={(e) => {
               e.stopPropagation();
               setMenuOpen(false);
@@ -174,8 +176,8 @@ export function BoardWindow({
           </button>
           <button
             className="icon-btn is-danger"
-            title="Удалить"
-            aria-label="Удалить"
+            title={m.common.delete}
+            aria-label={m.common.delete}
             onClick={(e) => {
               e.stopPropagation();
               setMenuOpen(false);
@@ -196,7 +198,7 @@ export function BoardWindow({
           }}
         >
           {title && <h3 className="win-title">{title}</h3>}
-          {hasContent ? <BlockView blocks={win.blocks} /> : <p className="muted small">Пустое окно</p>}
+          {hasContent ? <BlockView blocks={win.blocks} /> : <p className="muted small">{m.window.empty}</p>}
         </div>
       )}
 
@@ -206,21 +208,21 @@ export function BoardWindow({
             className="win-title-input"
             value={win.title}
             onChange={(e) => onPatch({ title: e.target.value })}
-            placeholder="Заголовок окна"
-            aria-label="Заголовок окна"
+            placeholder={m.window.titlePlaceholder}
+            aria-label={m.window.titlePlaceholder}
           />
           <BlockEditor
             blocks={win.blocks}
             onChange={(blocks) => onPatch({ blocks })}
-            placeholder="Текст…"
+            placeholder={m.window.textPlaceholder}
             autoFocus
           />
           <div className="win-edit-tools">
             <button className="btn btn-sm" onClick={() => fileRef.current?.click()} disabled={importing}>
-              <ImagePlus size={14} /> {importing ? '…' : 'Изображение'}
+              <ImagePlus size={14} /> {importing ? '…' : m.common.image}
             </button>
             <button className="btn btn-sm btn-primary" onClick={onDone}>
-              Готово
+              {m.window.done}
             </button>
           </div>
         </div>

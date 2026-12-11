@@ -2,14 +2,16 @@ import { useLayoutEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import type { Block } from '../types';
 import { useImageUrl } from '../lib/images';
+import { useI18n } from '../i18n';
 
 function ImageBlock({ imageId, onRemove }: { imageId: string; onRemove?: () => void }) {
+  const { m } = useI18n();
   const url = useImageUrl(imageId);
   return (
     <div className="block-image">
       {url ? <img src={url} alt="" draggable={false} /> : <div className="block-image-placeholder" />}
       {onRemove && (
-        <button className="block-remove" onClick={onRemove} aria-label="Убрать изображение" title="Убрать изображение">
+        <button className="block-remove" onClick={onRemove} aria-label={m.common.removeImage} title={m.common.removeImage}>
           <X size={14} />
         </button>
       )}
@@ -62,6 +64,7 @@ export function BlockEditor({
   placeholder?: string;
   autoFocus?: boolean;
 }) {
+  const { m } = useI18n();
   let firstText = true;
 
   const update = (id: string, next: Block) => {
@@ -87,7 +90,7 @@ export function BlockEditor({
                 autoFocus={autoFocus && isFirst}
               />
               {blocks.length > 1 && (
-                <button className="block-remove block-remove-text" onClick={() => remove(block.id)} aria-label="Убрать блок" title="Убрать блок">
+                <button className="block-remove block-remove-text" onClick={() => remove(block.id)} aria-label={m.common.removeBlock} title={m.common.removeBlock}>
                   <X size={12} />
                 </button>
               )}
@@ -100,7 +103,7 @@ export function BlockEditor({
           </div>
         );
       })}
-      {blocks.length === 0 && <p className="muted blocks-empty">Пусто. Добавьте текст или изображение.</p>}
+      {blocks.length === 0 && <p className="muted blocks-empty">{m.editor.emptyBlocks}</p>}
     </div>
   );
 }

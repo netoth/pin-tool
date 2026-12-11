@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { Capacitor } from '@capacitor/core';
 import { App } from './App';
 import { initDevice } from './db';
+import { messages } from './i18n';
 import './styles.css';
 
 if (Capacitor.isNativePlatform()) {
@@ -20,7 +21,7 @@ if (Capacitor.isNativePlatform()) {
 }
 
 initDevice()
-  .catch((error) => console.error('Не удалось инициализировать устройство', error))
+  .catch((error) => console.error(messages().errors.initDevice, error))
   .finally(() => {
     const root = document.getElementById('root');
     if (!root) return;

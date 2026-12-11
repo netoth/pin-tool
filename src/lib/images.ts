@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { db } from '../db';
 import type { ImageMeta } from '../types';
+import { messages } from '../i18n';
 
 const MAX_SIDE = 1800;
 const urlCache = new Map<string, string>();
@@ -38,7 +39,7 @@ async function decodeImage(file: File): Promise<{ source: CanvasImageSource; wid
 
 export async function importImage(file: File): Promise<ImageMeta> {
   if (!file.type.startsWith('image/')) {
-    throw new Error('Это не изображение');
+    throw new Error(messages().errors.notImage);
   }
   const decoded = await decodeImage(file);
   try {
@@ -49,7 +50,7 @@ export async function importImage(file: File): Promise<ImageMeta> {
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas недоступен');
+    if (!ctx) throw new Error(messages().errors.canvasUnavailable);
     ctx.drawImage(decoded.source, 0, 0, width, height);
 
     let blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.86));
@@ -58,7 +59,7 @@ export async function importImage(file: File): Promise<ImageMeta> {
       blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.86));
       mime = 'image/jpeg';
     }
-    if (!blob) throw new Error('Не удалось обработать изображение');
+    if (!blob) throw new Error(messages().errors.imageProcess);
 
     const id = await sha256Hex(blob);
     const meta: ImageMeta = { id, mime, width, height, size: blob.size };

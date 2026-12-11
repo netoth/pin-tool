@@ -15,6 +15,7 @@ import type {
   Snapshot,
   Win,
 } from './types';
+import { messages } from './i18n';
 
 export const GRID = 24;
 export const DEFAULT_WINDOW_WIDTH = 288;
@@ -51,7 +52,7 @@ export const db = new PinDB();
 /* ------------------------------------------------------------------ */
 
 let DEVICE_ID = 'local';
-let DEVICE_NAME = 'Устройство';
+let DEVICE_NAME = messages().common.device;
 
 export function deviceId(): string {
   return DEVICE_ID;
@@ -73,7 +74,7 @@ function guessDeviceName(): string {
           ? 'Chrome'
           : /Safari\//.test(ua)
             ? 'Safari'
-            : 'Браузер';
+            : messages().common.browser;
   const os = /iPhone/.test(ua)
     ? 'iPhone'
     : /iPad/.test(ua)
@@ -86,7 +87,7 @@ function guessDeviceName(): string {
             ? 'macOS'
             : /Linux/.test(ua)
               ? 'Linux'
-              : 'устройство';
+              : messages().common.deviceLower;
   return `${browser} · ${os}`;
 }
 

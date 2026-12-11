@@ -1,4 +1,5 @@
 import type { Block } from '../types';
+import { currentLocale, fill, messages } from '../i18n';
 
 export function blocksText(blocks: Block[]): string {
   return blocks
@@ -27,15 +28,7 @@ export function firstImage(blocks: Block[]): string | undefined {
 
 export function notePreview(title: string, blocks: Block[], words = 7): string {
   if (title.trim()) return title.trim();
-  return firstWords(blocks, words) || 'Без названия';
-}
-
-export function plural(n: number, one: string, few: string, many: string): string {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  if (mod10 === 1 && mod100 !== 11) return one;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
-  return many;
+  return firstWords(blocks, words) || messages().common.untitled;
 }
 
 export function formatWhen(ts?: number): string {
@@ -43,11 +36,12 @@ export function formatWhen(ts?: number): string {
   const d = new Date(ts);
   const now = Date.now();
   const diff = now - ts;
-  if (diff < 60_000) return 'только что';
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} мин назад`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} ч назад`;
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} дн назад`;
-  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+  const m = messages();
+  if (diff < 60_000) return m.time.justNow;
+  if (diff < 3_600_000) return fill(m.time.minutesAgo, { n: Math.floor(diff / 60_000) });
+  if (diff < 86_400_000) return fill(m.time.hoursAgo, { n: Math.floor(diff / 3_600_000) });
+  if (diff < 7 * 86_400_000) return fill(m.time.daysAgo, { n: Math.floor(diff / 86_400_000) });
+  return new Intl.DateTimeFormat(currentLocale(), { day: 'numeric', month: 'short' }).format(d);
 }
 
 export function clamp(v: number, min: number, max: number): number {

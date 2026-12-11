@@ -30,6 +30,7 @@ import type { DeviceInfo } from '../sync/link';
 import { toast } from '../lib/toast';
 import { formatWhen } from '../lib/format';
 import { useLive } from '../lib/useLive';
+import { fill, messages, pluralize, useI18n } from '../i18n';
 
 type Stage = 'idle' | 'host-wait' | 'host-answer' | 'guest-input' | 'guest-wait' | 'connecting' | 'connected';
 type Busy = null | 'connect' | 'push' | 'pull';
@@ -40,10 +41,11 @@ interface SyncDialogProps {
 }
 
 function errText(error: unknown): string {
-  return error instanceof Error ? error.message : 'Что-то пошло не так';
+  return error instanceof Error ? error.message : messages().common.genericError;
 }
 
 export function SyncDialog({ open, onClose }: SyncDialogProps) {
+  const { m } = useI18n();
   const [stage, setStage] = useState<Stage>('idle');
   const [busy, setBusy] = useState<Busy>(null);
   const [name, setName] = useState(deviceName());
@@ -165,11 +167,11 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
 
   const finish = async (link: PeerLink, waitingStage: Stage) => {
     setStage(waitingStage);
-    setStatus(waitingStage === 'guest-wait' ? 'Покажите ответный код первому устройству' : 'Устанавливаем соединение…');
+    setStatus(waitingStage === 'guest-wait' ? m.sync.showAnswer : m.sync.connecting);
     try {
       await link.waitOpen(30_000);
       const info = link.remote;
-      if (!info) throw new Error('Не удалось определить устройство');
+      if (!info) throw new Error(m.sync.deviceError);
       setRemote(info);
       await upsertPeer(info.deviceId, info.name);
       setSafety(await link.computeSafetyCode());
@@ -177,23 +179,31 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
         onStatus: setStatus,
         onRemoteChanged: (count) => {
           if (count > 0) {
-            toast(`Получены изменения: ${count}`);
-            if (sharedRef.current) setStatus(`Получено записей: ${count}. Доска обновлена.`);
+            toast(fill(m.sync.changesReceived, { count }));
+            if (sharedRef.current) {
+              setStatus(
+                fill(m.sync.recordsReceivedBoard, {
+                  records: `${count} ${pluralize(count, 'recordReceived')}`,
+                }),
+              );
+            }
           }
         },
         onRemoteImages: (count) => {
-          if (count > 0) toast(`Получено изображений: ${count}`);
+          if (count > 0) {
+            toast(fill(m.sync.imagesReceived, { images: `${count} ${pluralize(count, 'imageReceived')}` }));
+          }
         },
         onClosed: () => {
           if (closingRef.current) return;
           setStage('idle');
           setRemote(null);
           setStatus('');
-          toast('Соединение закрыто');
+          toast(m.sync.connectionClosed);
         },
       });
       setStage('connected');
-      setStatus('Соединено напрямую');
+      setStatus(m.sync.connected);
     } catch (error) {
       setError(errText(error));
       setStage('idle');
@@ -213,7 +223,7 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
       const { link, code } = await createOffer({ deviceId: deviceId(), name: displayName }, stun);
       linkRef.current = link;
       setOfferCode(code);
-      setStatus('Покажите QR второму устройству');
+      setStatus(m.sync.showQr);
     } catch (error) {
       setError(errText(error));
       setStage('idle');
@@ -243,7 +253,7 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
     setBusy('connect');
     setError('');
     setStage('connecting');
-    setStatus('Разбираем код…');
+    setStatus(m.sync.parsing);
     try {
       await persistName();
       const result = await acceptOffer(code, { deviceId: deviceId(), name: displayName }, stun);
@@ -264,9 +274,9 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
   const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      toast('Код скопирован');
+      toast(m.sync.copied);
     } catch {
-      toast('Не удалось скопировать — выделите код вручную', 'error');
+      toast(m.sync.copyFailed, 'error');
     }
   };
 
@@ -278,8 +288,13 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
     try {
       const result = await session.push();
       if (remote) await touchPeer(remote.deviceId);
-      setStatus(`Сохранено · ${result.entities} объектов · ${result.images} изображений`);
-      toast('Данные отправлены');
+      setStatus(
+        fill(m.sync.savedSummary, {
+          objects: `${result.entities} ${pluralize(result.entities, 'object')}`,
+          images: `${result.images} ${pluralize(result.images, 'image')}`,
+        }),
+      );
+      toast(m.sync.dataSent);
     } catch (error) {
       setError(errText(error));
       toast(errText(error), 'error');
@@ -296,8 +311,13 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
     try {
       const result = await session.pull();
       if (remote) await touchPeer(remote.deviceId);
-      setStatus(`Обновлено · ${result.changed} записей · ${result.images} изображений`);
-      toast(result.changed > 0 ? `Получено изменений: ${result.changed}` : 'Изменений нет');
+      setStatus(
+        fill(m.sync.updatedSummary, {
+          records: `${result.changed} ${pluralize(result.changed, 'record')}`,
+          images: `${result.images} ${pluralize(result.images, 'image')}`,
+        }),
+      );
+      toast(result.changed > 0 ? fill(m.sync.changesReceived, { count: result.changed }) : m.sync.noChanges);
     } catch (error) {
       setError(errText(error));
       toast(errText(error), 'error');
@@ -308,7 +328,7 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
 
   const unlink = async (id: string) => {
     await db.peers.delete(id);
-    toast('Устройство отвязано');
+    toast(m.sync.deviceUnlinked);
   };
 
   const toggleStun = async (on: boolean) => {
@@ -326,16 +346,18 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
 
   const codePanel = (code: string, caption: string, scanPurpose?: 'offer' | 'answer') => (
     <div className="sync-code">
-      <div className="sync-qr">{qr ? <img src={qr} alt="QR-код" /> : <div className="sync-qr-empty">QR не поместился</div>}</div>
-      <p className="muted small center">{qr ? caption : 'Код слишком длинный для QR — используйте копирование'}</p>
+      <div className="sync-qr">
+        {qr ? <img src={qr} alt={m.common.qrAlt} /> : <div className="sync-qr-empty">{m.common.qrDoesNotFit}</div>}
+      </div>
+      <p className="muted small center">{qr ? caption : m.common.qrTooLong}</p>
       <textarea className="code-field" readOnly value={code} onFocus={(e) => e.currentTarget.select()} />
       <div className="row">
         <button className="btn" onClick={() => copy(code)}>
-          <ClipboardCopy size={15} /> Скопировать
+          <ClipboardCopy size={15} /> {m.common.copy}
         </button>
         {scanPurpose && (
           <button className="btn" onClick={() => setScan(scanPurpose)}>
-            <Camera size={15} /> Сканировать
+            <Camera size={15} /> {m.sync.scan}
           </button>
         )}
       </div>
@@ -344,34 +366,38 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
 
   return (
     <>
-      <Modal open={open} title="Связка устройств" onClose={onClose} wide>
+      <Modal open={open} title={m.sync.title} onClose={onClose} wide>
         {stage === 'idle' && (
           <div className="sync-panel">
             <label className="field">
-              <span>Это устройство</span>
+              <span>{m.sync.thisDevice}</span>
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 onBlur={() => persistName().catch(() => undefined)}
-                placeholder="Имя устройства"
+                placeholder={m.sync.deviceNamePlaceholder}
               />
             </label>
 
             <div className="sync-peers">
               <div className="sync-section-title">
-                <Link2 size={15} /> Связанные устройства
+                <Link2 size={15} /> {m.sync.pairedDevices}
               </div>
               {peers.length === 0 ? (
-                <p className="muted small">Пока никого. Свяжите телефон и компьютер один раз.</p>
+                <p className="muted small">{m.sync.noPeers}</p>
               ) : (
                 <ul className="peer-list">
                   {peers.map((peer) => (
                     <li key={peer.id}>
                       <div>
                         <strong>{peer.name}</strong>
-                        <span className="muted small">{peer.lastSyncAt ? `синхр. ${formatWhen(peer.lastSyncAt)}` : 'ещё не синхронизировано'}</span>
+                        <span className="muted small">
+                          {peer.lastSyncAt
+                            ? `${m.sync.syncedPrefix} ${formatWhen(peer.lastSyncAt)}`
+                            : m.sync.notSynced}
+                        </span>
                       </div>
-                      <button className="icon-btn" title="Отвязать" aria-label="Отвязать" onClick={() => unlink(peer.id)}>
+                      <button className="icon-btn" title={m.sync.unlink} aria-label={m.sync.unlink} onClick={() => unlink(peer.id)}>
                         <Unlink size={16} />
                       </button>
                     </li>
@@ -386,8 +412,8 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
                   <QrCode size={21} strokeWidth={1.6} />
                 </span>
                 <span>
-                  <strong>Показать код</strong>
-                  <span className="muted small">второе устройство вводит или сканирует</span>
+                  <strong>{m.sync.showCode}</strong>
+                  <span className="muted small">{m.sync.showCodeHint}</span>
                 </span>
               </button>
               <button className="create-option" onClick={() => setStage('guest-input')}>
@@ -395,41 +421,39 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
                   <Shuffle size={21} strokeWidth={1.6} />
                 </span>
                 <span>
-                  <strong>Ввести код</strong>
-                  <span className="muted small">сканировать QR или вставить текст</span>
+                  <strong>{m.sync.enterCode}</strong>
+                  <span className="muted small">{m.sync.enterCodeHint}</span>
                 </span>
               </button>
             </div>
 
             <label className="check">
               <input type="checkbox" checked={stun} onChange={(e) => toggleStun(e.target.checked)} />
-              <span>Публичный STUN для связи через интернет</span>
+              <span>{m.sync.stun}</span>
             </label>
-            <p className="muted small">
-              Оба устройства должны быть открыты одновременно. Данные идут напрямую между ними и не хранятся на серверах.
-            </p>
+            <p className="muted small">{m.sync.privacy}</p>
             {error && <p className="form-error">{error}</p>}
           </div>
         )}
 
         {stage === 'host-wait' && (
           <div className="sync-panel">
-            <p className="step-note">1. На втором устройстве откройте «Связка» → «Ввести код».</p>
-            <p className="step-note">2. Покажите этот QR или скопируйте код.</p>
+            <p className="step-note">{m.share.step1}</p>
+            <p className="step-note">{m.share.step2}</p>
             {offerCode ? (
-              codePanel(offerCode, 'QR-приглашение', 'answer')
+              codePanel(offerCode, m.sync.qrInvitation, 'answer')
             ) : (
               <div className="sync-waiting">
-                <Loader2 size={18} className="spin" /> Готовим код…
+                <Loader2 size={18} className="spin" /> {m.sync.preparing}
               </div>
             )}
             {error && <p className="form-error">{error}</p>}
             <div className="row row-end">
               <button className="btn" onClick={toIdle}>
-                Отмена
+                {m.sync.cancel}
               </button>
               <button className="btn btn-primary" disabled={!offerCode || busy === 'connect'} onClick={() => setStage('host-answer')}>
-                Вставить ответ
+                {m.sync.pasteAnswer}
               </button>
             </div>
           </div>
@@ -437,26 +461,26 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
 
         {stage === 'host-answer' && (
           <div className="sync-panel">
-            <p className="step-note">Вставьте ответный код со второго устройства или отсканируйте его QR.</p>
+            <p className="step-note">{m.sync.pasteAnswerHint}</p>
             <textarea
               className="code-field tall"
               value={inputCode}
               onChange={(e) => setInputCode(e.target.value)}
-              placeholder="Вставьте ответный код PT1.…"
+              placeholder={m.sync.insertAnswerPlaceholder}
               autoFocus
             />
             <div className="row">
               <button className="btn" onClick={() => setScan('answer')}>
-                <Camera size={15} /> Сканировать
+                <Camera size={15} /> {m.sync.scan}
               </button>
               <button className="btn btn-primary" disabled={!inputCode.trim() || busy === 'connect'} onClick={() => applyAnswer(inputCode)}>
-                {busy === 'connect' ? <Loader2 size={15} className="spin" /> : <Check size={15} />} Соединить
+                {busy === 'connect' ? <Loader2 size={15} className="spin" /> : <Check size={15} />} {m.sync.connect}
               </button>
             </div>
             {error && <p className="form-error">{error}</p>}
             <div className="row row-end">
               <button className="btn" onClick={() => setStage('host-wait')}>
-                Назад
+                {m.sync.back}
               </button>
             </div>
           </div>
@@ -464,26 +488,26 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
 
         {stage === 'guest-input' && (
           <div className="sync-panel">
-            <p className="step-note">Отсканируйте QR с первого устройства или вставьте его код.</p>
+            <p className="step-note">{m.sync.scanFirst}</p>
             <textarea
               className="code-field tall"
               value={inputCode}
               onChange={(e) => setInputCode(e.target.value)}
-              placeholder="Вставьте код-приглашение PT1.…"
+              placeholder={m.sync.insertOfferPlaceholder}
               autoFocus
             />
             <div className="row">
               <button className="btn" onClick={() => setScan('offer')}>
-                <Camera size={15} /> Сканировать
+                <Camera size={15} /> {m.sync.scan}
               </button>
               <button className="btn btn-primary" disabled={!inputCode.trim() || busy === 'connect'} onClick={() => joinAsGuest(inputCode)}>
-                {busy === 'connect' ? <Loader2 size={15} className="spin" /> : <Check size={15} />} Продолжить
+                {busy === 'connect' ? <Loader2 size={15} className="spin" /> : <Check size={15} />} {m.sync.continue}
               </button>
             </div>
             {error && <p className="form-error">{error}</p>}
             <div className="row row-end">
               <button className="btn" onClick={toIdle}>
-                Отмена
+                {m.sync.cancel}
               </button>
             </div>
           </div>
@@ -491,15 +515,15 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
 
         {stage === 'guest-wait' && (
           <div className="sync-panel">
-            <p className="step-note">Покажите этот ответный код первому устройству — оно отсканирует его и подключится.</p>
-            {codePanel(answerCode, 'QR-ответ')}
+            <p className="step-note">{m.sync.answerHint}</p>
+            {codePanel(answerCode, m.sync.qrAnswer)}
             <div className="sync-waiting">
-              <Loader2 size={18} className="spin" /> Ожидание соединения…
+              <Loader2 size={18} className="spin" /> {m.sync.waiting}
             </div>
             {error && <p className="form-error">{error}</p>}
             <div className="row row-end">
               <button className="btn" onClick={toIdle}>
-                Отмена
+                {m.sync.cancel}
               </button>
             </div>
           </div>
@@ -508,7 +532,7 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
         {stage === 'connecting' && (
           <div className="sync-waiting sync-waiting-big">
             <Loader2 size={22} className="spin" />
-            <span>{status || 'Соединяем…'}</span>
+            <span>{status || m.sync.connecting}</span>
           </div>
         )}
 
@@ -517,37 +541,30 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
             <div className="sync-connected">
               <span className="dot-live" />
               <div>
-                <strong>{remote?.name ?? 'Устройство'}</strong>
+                <strong>{remote?.name ?? m.sync.deviceFallback}</strong>
                 <span className="muted small">
-                  {safety ? `код сверки: ${safety}` : 'прямое соединение'}
+                  {safety ? fill(m.sync.verificationCode, { code: safety }) : m.sync.directConnection}
                 </span>
               </div>
             </div>
-            {safety && (
-              <p className="muted small">
-                Код сверки должен совпадать на обоих устройствах. Если он другой — отключитесь и свяжитесь заново.
-              </p>
-            )}
+            {safety && <p className="muted small">{m.sync.safetyNote}</p>}
 
             {shared ? (
-              <p className="step-note">
-                Это код отдельной доски — данные придут автоматически и только по ней. Сохранять или обновлять
-                вручную не нужно.
-              </p>
+              <p className="step-note">{m.sync.boardShareNote}</p>
             ) : (
               <div className="sync-actions">
                 <button className="create-option" onClick={push} disabled={busy !== null}>
                   <span className="create-option-icon">{busy === 'push' ? <Loader2 size={21} className="spin" /> : <Save size={21} strokeWidth={1.6} />}</span>
                   <span>
-                    <strong>Сохранить</strong>
-                    <span className="muted small">отправить изменения на это устройство</span>
+                    <strong>{m.sync.save}</strong>
+                    <span className="muted small">{m.sync.saveHint}</span>
                   </span>
                 </button>
                 <button className="create-option" onClick={pull} disabled={busy !== null}>
                   <span className="create-option-icon">{busy === 'pull' ? <Loader2 size={21} className="spin" /> : <RefreshCw size={21} strokeWidth={1.6} />}</span>
                   <span>
-                    <strong>Обновить</strong>
-                    <span className="muted small">забрать изменения и слить</span>
+                    <strong>{m.sync.update}</strong>
+                    <span className="muted small">{m.sync.updateHint}</span>
                   </span>
                 </button>
               </div>
@@ -558,7 +575,7 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
 
             <div className="row row-end">
               <button className="btn" onClick={toIdle}>
-                Отключиться
+                {m.sync.disconnect}
               </button>
             </div>
           </div>

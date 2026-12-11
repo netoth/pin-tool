@@ -1,5 +1,6 @@
 import { buildSnapshot, db, mergeSnapshot, missingImageIds, putImage } from '../db';
 import type { ImageMeta, Snapshot } from '../types';
+import { fill, messages } from '../i18n';
 import type { PeerLink } from './link';
 
 interface Waiter<T> {
@@ -61,7 +62,7 @@ export class SyncSession {
     link.setHandlers(
       (data) => void this.handle(data),
       () => {
-        this.fail(new Error('Соединение закрыто'));
+        this.fail(new Error(messages().errors.connectionClosed));
         this.opts.onClosed?.();
       },
     );
@@ -83,7 +84,7 @@ export class SyncSession {
       const timer = window.setTimeout(() => {
         window.clearInterval(interval);
         this.readyWaiter = null;
-        reject(new Error('Устройство не готово принять данные'));
+        reject(new Error(messages().errors.deviceNotReady));
       }, timeout);
       this.readyWaiter = () => {
         window.clearTimeout(timer);
@@ -100,7 +101,7 @@ export class SyncSession {
 
   private async getSnapshot(): Promise<Snapshot> {
     const snapshot = this.opts.snapshot ? await this.opts.snapshot() : await buildSnapshot();
-    if (!snapshot) throw new Error('Нечего отправлять');
+    if (!snapshot) throw new Error(messages().errors.nothingToSend);
     return snapshot;
   }
 
@@ -138,7 +139,7 @@ export class SyncSession {
         break;
       }
       case 'snapshot-request': {
-        this.opts.onStatus?.('Собеседник запрашивает данные…');
+        this.opts.onStatus?.(messages().sync.requestingData);
         const snapshot = await this.getSnapshot();
         this.send({ type: 'snapshot', data: snapshot, pull: true });
         break;
@@ -162,7 +163,7 @@ export class SyncSession {
       }
       case 'images-request': {
         const ids = (message.ids as string[]) ?? [];
-        this.opts.onStatus?.(`Передача изображений (${ids.length})…`);
+        this.opts.onStatus?.(fill(messages().sync.sendingImages, { count: ids.length }));
         await this.sendImages(ids);
         this.send({ type: 'images-done' });
         break;
@@ -216,7 +217,7 @@ export class SyncSession {
       incoming.meta.id,
     );
     this.remoteImages++;
-    this.opts.onStatus?.(`Получено изображение · ${Math.round(incoming.received / 1024)} КБ`);
+    this.opts.onStatus?.(fill(messages().sync.imageReceivedKb, { kb: Math.round(incoming.received / 1024) }));
   }
 
   private async sendImages(ids: string[]) {
@@ -236,12 +237,12 @@ export class SyncSession {
 
   async push(): Promise<{ entities: number; images: number }> {
     const snapshot = await this.getSnapshot();
-    this.opts.onStatus?.('Отправка данных…');
+    this.opts.onStatus?.(messages().sync.sendingData);
     await this.waitRemoteReady();
 
     const ack = waitFor<string[]>(
       30_000,
-      'Устройство не ответило',
+      messages().errors.deviceNoResponse,
       (w) => (this.ackWaiter = w),
       () => (this.ackWaiter = null),
     );
@@ -249,14 +250,14 @@ export class SyncSession {
     const missing = await ack;
 
     if (missing.length > 0) {
-      this.opts.onStatus?.(`Передача изображений (${missing.length})…`);
+      this.opts.onStatus?.(fill(messages().sync.sendingImages, { count: missing.length }));
       await this.sendImages(missing);
     }
     this.send({ type: 'images-done' });
 
     await waitFor<void>(
       90_000,
-      'Устройство не подтвердило получение',
+      messages().errors.deviceNoConfirm,
       (w) => (this.pushWaiter = w),
       () => (this.pushWaiter = null),
     );
@@ -268,28 +269,28 @@ export class SyncSession {
   }
 
   async pull(): Promise<{ changed: number; images: number }> {
-    this.opts.onStatus?.('Запрос данных…');
+    this.opts.onStatus?.(messages().sync.fetchingData);
     await this.waitRemoteReady();
     const response = waitFor<Snapshot>(
       30_000,
-      'Устройство не ответило',
+      messages().errors.deviceNoResponse,
       (w) => (this.snapshotWaiter = w),
       () => (this.snapshotWaiter = null),
     );
     this.send({ type: 'snapshot-request' });
     const snapshot = await response;
 
-    this.opts.onStatus?.('Слияние изменений…');
+    this.opts.onStatus?.(messages().sync.merging);
     const changed = await mergeSnapshot(snapshot);
     this.opts.onRemoteChanged?.(changed);
 
     const missing = await missingImageIds(snapshot.images.map((i) => i.id));
     let images = 0;
     if (missing.length > 0) {
-      this.opts.onStatus?.(`Получение изображений (${missing.length})…`);
+      this.opts.onStatus?.(fill(messages().sync.receivingImages, { count: missing.length }));
       const done = waitFor<void>(
         90_000,
-        'Изображения не получены',
+        messages().errors.imagesNotReceived,
         (w) => (this.imagesWaiter = w),
         () => (this.imagesWaiter = null),
       );
@@ -302,7 +303,7 @@ export class SyncSession {
   }
 
   dispose() {
-    this.fail(new Error('Отключено'));
+    this.fail(new Error(messages().errors.disconnected));
     this.link.close();
   }
 }

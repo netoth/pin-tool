@@ -8,6 +8,7 @@ import { QrScanner } from './QrScanner';
 import { createOffer, PeerLink } from '../sync/link';
 import { SyncSession } from '../sync/session';
 import { toast } from '../lib/toast';
+import { fill, messages, pluralize, useI18n } from '../i18n';
 
 type Stage = 'starting' | 'host-wait' | 'host-answer' | 'connecting' | 'sending' | 'done';
 
@@ -18,10 +19,11 @@ interface ShareDialogProps {
 }
 
 function errText(error: unknown): string {
-  return error instanceof Error ? error.message : 'Что-то пошло не так';
+  return error instanceof Error ? error.message : messages().common.genericError;
 }
 
 export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
+  const { m } = useI18n();
   const [stage, setStage] = useState<Stage>('starting');
   const [busy, setBusy] = useState(false);
   const [offerCode, setOfferCode] = useState('');
@@ -36,7 +38,7 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
   const noteRef = useRef<NoteOrBoard | null>(null);
   const closingRef = useRef(false);
 
-  const label = note ? note.title.trim() || 'Без названия' : 'Без названия';
+  const label = note?.title.trim() || m.common.untitled;
 
   const closeLink = () => {
     closingRef.current = true;
@@ -71,7 +73,7 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
       linkRef.current = link;
       setOfferCode(code);
       setStage('host-wait');
-      setStatus('Покажите QR второму устройству');
+      setStatus(m.share.showQr);
     })().catch((err) => {
       if (cancelled) return;
       setError(errText(err));
@@ -81,6 +83,8 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
     return () => {
       cancelled = true;
     };
+    // The generated code must not restart when the language changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, note?.id]);
 
   useEffect(() => {
@@ -131,30 +135,35 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
   const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      toast('Код скопирован');
+      toast(m.common.copied);
     } catch {
-      toast('Не удалось скопировать — выделите код вручную', 'error');
+      toast(m.common.copyFailed, 'error');
     }
   };
 
   const send = async (link: PeerLink) => {
     const active = noteRef.current;
-    if (!active) throw new Error('Нечего отправлять');
+    if (!active) throw new Error(m.share.nothingToSend);
     await link.waitOpen(30_000);
     const session = new SyncSession(link, {
       onStatus: setStatus,
       snapshot: () => buildSnapshotForNote(active.id),
       onClosed: () => {
         if (closingRef.current) return;
-        setStatus('Соединение закрыто');
+        setStatus(m.share.connectionClosed);
       },
     });
     sessionRef.current = session;
     setStage('sending');
     const result = await session.push();
     setStage('done');
-    setStatus(`Отправлено · ${result.entities} объектов · ${result.images} изображений`);
-    toast('Доска отправлена');
+    setStatus(
+      fill(m.sync.sentSummary, {
+        objects: `${result.entities} ${pluralize(result.entities, 'object')}`,
+        images: `${result.images} ${pluralize(result.images, 'image')}`,
+      }),
+    );
+    toast(active.kind === 'board' ? m.share.boardSent : m.share.sent);
   };
 
   const applyAnswer = async (code: string) => {
@@ -163,7 +172,7 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
     setBusy(true);
     setError('');
     setStage('connecting');
-    setStatus('Соединяем…');
+    setStatus(m.share.connecting);
     try {
       await link.applyAnswer(code);
       await send(link);
@@ -184,7 +193,7 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
 
   return (
     <>
-      <Modal open={open} title="Поделиться" onClose={onClose} wide>
+      <Modal open={open} title={m.share.title} onClose={onClose} wide>
         <div className="sync-panel share-panel">
           <div className="share-note">
             <span className="share-note-icon">
@@ -192,43 +201,41 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
             </span>
             <div>
               <strong>{label}</strong>
-              <span className="muted small">Передаётся только эта {note?.kind === 'board' ? 'доска' : 'заметка'}</span>
+              <span className="muted small">
+                {note?.kind === 'board' ? m.share.onlyBoard : m.share.onlyNote}
+              </span>
             </div>
           </div>
 
           {stage === 'starting' && (
             <div className="sync-waiting">
-              <Loader2 size={18} className="spin" /> Готовим код…
+              <Loader2 size={18} className="spin" /> {m.share.preparing}
             </div>
           )}
 
           {stage === 'host-wait' && (
             <>
-              <p className="step-note">
-                1. На втором устройстве откройте «Связка» → «Ввести код».
-              </p>
-              <p className="step-note">2. Покажите этот QR или скопируйте код.</p>
+              <p className="step-note">{m.share.step1}</p>
+              <p className="step-note">{m.share.step2}</p>
               <div className="sync-code">
                 <div className="sync-qr">
-                  {qr ? <img src={qr} alt="QR-код" /> : <div className="sync-qr-empty">QR не поместился</div>}
+                  {qr ? <img src={qr} alt={m.common.qrAlt} /> : <div className="sync-qr-empty">{m.common.qrDoesNotFit}</div>}
                 </div>
-                <p className="muted small center">
-                  {qr ? 'QR-приглашение' : 'Код слишком длинный для QR — используйте копирование'}
-                </p>
+                <p className="muted small center">{qr ? m.share.qrInvitation : m.common.qrTooLong}</p>
                 <textarea className="code-field" readOnly value={offerCode} onFocus={(e) => e.currentTarget.select()} />
                 <div className="row">
                   <button className="btn" onClick={() => copy(offerCode)}>
-                    <ClipboardCopy size={15} /> Скопировать
+                    <ClipboardCopy size={15} /> {m.common.copy}
                   </button>
                 </div>
               </div>
               {error && <p className="form-error">{error}</p>}
               <div className="row row-end">
                 <button className="btn" onClick={onClose}>
-                  Закрыть
+                  {m.common.close}
                 </button>
                 <button className="btn btn-primary" disabled={!offerCode} onClick={() => setStage('host-answer')}>
-                  Вставить ответ
+                  {m.share.pasteAnswer}
                 </button>
               </div>
             </>
@@ -236,26 +243,26 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
 
           {stage === 'host-answer' && (
             <>
-              <p className="step-note">Вставьте ответный код со второго устройства или отсканируйте его QR.</p>
+              <p className="step-note">{m.share.pasteAnswerHint}</p>
               <textarea
                 className="code-field tall"
                 value={inputCode}
                 onChange={(e) => setInputCode(e.target.value)}
-                placeholder="Вставьте ответный код PT1.…"
+                placeholder={m.share.insertAnswerPlaceholder}
                 autoFocus
               />
               <div className="row">
                 <button className="btn" onClick={() => setScan('answer')}>
-                  <Camera size={15} /> Сканировать
+                  <Camera size={15} /> {m.common.scan}
                 </button>
                 <button className="btn btn-primary" disabled={!inputCode.trim() || busy} onClick={() => applyAnswer(inputCode)}>
-                  {busy ? <Loader2 size={15} className="spin" /> : <Check size={15} />} Отправить
+                  {busy ? <Loader2 size={15} className="spin" /> : <Check size={15} />} {m.share.send}
                 </button>
               </div>
               {error && <p className="form-error">{error}</p>}
               <div className="row row-end">
                 <button className="btn" onClick={() => setStage('host-wait')}>
-                  Назад
+                  {m.share.back}
                 </button>
               </div>
             </>
@@ -264,27 +271,26 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
           {(stage === 'connecting' || stage === 'sending') && (
             <div className="sync-waiting sync-waiting-big">
               <Loader2 size={22} className="spin" />
-              <span>{status || (stage === 'sending' ? 'Отправляем данные…' : 'Соединяем…')}</span>
+              <span>{status || (stage === 'sending' ? m.share.sending : m.share.connecting)}</span>
             </div>
           )}
 
           {stage === 'done' && (
             <>
-              <p className="step-note">Готово. Второе устройство получило {note?.kind === 'board' ? 'доску' : 'заметку'}.</p>
+              <p className="step-note">
+                {note?.kind === 'board' ? m.share.doneBoard : m.share.doneNote}
+              </p>
               <p className="sync-status">{status}</p>
               <div className="row row-end">
                 <button className="btn btn-primary" onClick={onClose}>
-                  Закрыть
+                  {m.common.close}
                 </button>
               </div>
             </>
           )}
 
           {stage === 'host-wait' && (
-            <p className="muted small">
-              Пока соединение не установлено, данные никуда не отправляются. Изображения передаются напрямую между
-              устройствами.
-            </p>
+            <p className="muted small">{m.share.privacy}</p>
           )}
         </div>
       </Modal>

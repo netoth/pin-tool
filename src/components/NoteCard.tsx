@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Copy, MoreHorizontal, Pencil, Pin, Share2, Trash2 } from 'lucide-react';
 import type { Edge, NoteOrBoard, Pin as PinType, Win } from '../types';
-import { firstImage, firstWords, formatWhen, plural } from '../lib/format';
+import { firstImage, firstWords, formatWhen } from '../lib/format';
 import { useImageUrl } from '../lib/images';
+import { pluralize, useI18n } from '../i18n';
 import { BoardPreview } from './BoardPreview';
 
 interface NoteCardProps {
@@ -23,6 +24,7 @@ function CoverImage({ imageId }: { imageId: string }) {
 }
 
 export function NoteCard({ note, windows, pins, edges, onOpen, onEdit, onDuplicate, onShare, onDelete }: NoteCardProps) {
+  const { m } = useI18n();
   const [menu, setMenu] = useState(false);
 
   const isBoard = note.kind === 'board';
@@ -30,7 +32,7 @@ export function NoteCard({ note, windows, pins, edges, onOpen, onEdit, onDuplica
   const title = note.title.trim();
   const snippet = firstWords(noteBlocks, 14);
   const img = firstImage(noteBlocks);
-  const label = title || snippet || 'Без названия';
+  const label = title || snippet || m.common.untitled;
 
   return (
     <article
@@ -63,8 +65,8 @@ export function NoteCard({ note, windows, pins, edges, onOpen, onEdit, onDuplica
           {isBoard ? (
             <span>
               {windows.filter((w) => !w.deletedAt).length}{' '}
-              {plural(windows.filter((w) => !w.deletedAt).length, 'окно', 'окна', 'окон')} ·{' '}
-              {pins.filter((p) => !p.deletedAt).length} {plural(pins.filter((p) => !p.deletedAt).length, 'пин', 'пина', 'пинов')}
+              {pluralize(windows.filter((w) => !w.deletedAt).length, 'window')} ·{' '}
+              {pins.filter((p) => !p.deletedAt).length} {pluralize(pins.filter((p) => !p.deletedAt).length, 'pin')}
             </span>
           ) : (
             <span>{formatWhen(note.updatedAt)}</span>
@@ -76,8 +78,8 @@ export function NoteCard({ note, windows, pins, edges, onOpen, onEdit, onDuplica
 
       <button
         className="card-menu-trigger"
-        aria-label="Действия с заметкой"
-        title="Действия"
+        aria-label={m.notes.actions}
+        title={m.notes.actionsTitle}
         onClick={(e) => {
           e.stopPropagation();
           setMenu((v) => !v);
@@ -96,8 +98,8 @@ export function NoteCard({ note, windows, pins, edges, onOpen, onEdit, onDuplica
         >
           <button
             className="icon-btn"
-            title="Редактировать"
-            aria-label="Редактировать"
+            title={m.common.edit}
+            aria-label={m.common.edit}
             onClick={(e) => {
               e.stopPropagation();
               setMenu(false);
@@ -108,8 +110,8 @@ export function NoteCard({ note, windows, pins, edges, onOpen, onEdit, onDuplica
           </button>
           <button
             className="icon-btn"
-            title="Дублировать"
-            aria-label="Дублировать"
+            title={m.common.duplicate}
+            aria-label={m.common.duplicate}
             onClick={(e) => {
               e.stopPropagation();
               setMenu(false);
@@ -120,8 +122,8 @@ export function NoteCard({ note, windows, pins, edges, onOpen, onEdit, onDuplica
           </button>
           <button
             className="icon-btn"
-            title="Поделиться"
-            aria-label="Поделиться"
+            title={m.common.share}
+            aria-label={m.common.share}
             onClick={(e) => {
               e.stopPropagation();
               setMenu(false);
@@ -132,8 +134,8 @@ export function NoteCard({ note, windows, pins, edges, onOpen, onEdit, onDuplica
           </button>
           <button
             className="icon-btn is-danger"
-            title="Удалить"
-            aria-label="Удалить"
+            title={m.common.delete}
+            aria-label={m.common.delete}
             onClick={(e) => {
               e.stopPropagation();
               setMenu(false);

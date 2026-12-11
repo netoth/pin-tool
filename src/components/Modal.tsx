@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 interface ModalProps {
   open: boolean;
@@ -12,6 +13,7 @@ interface ModalProps {
 }
 
 export function Modal({ open, title, onClose, children, wide, footer }: ModalProps) {
+  const { m } = useI18n();
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -34,7 +36,7 @@ export function Modal({ open, title, onClose, children, wide, footer }: ModalPro
         {title !== undefined && (
           <div className="modal-head">
             <h2>{title}</h2>
-            <button className="icon-btn" onClick={onClose} aria-label="Закрыть">
+            <button className="icon-btn" onClick={onClose} aria-label={m.common.close}>
               <X size={18} />
             </button>
           </div>

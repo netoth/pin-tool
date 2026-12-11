@@ -7,11 +7,13 @@ import { BlockEditor } from '../components/Blocks';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { importImage } from '../lib/images';
 import { debounce } from '../lib/format';
+import { fill, messages, useI18n } from '../i18n';
 import { toast } from '../lib/toast';
 
 export function NoteEditorPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
+  const { m } = useI18n();
   const [loaded, setLoaded] = useState(false);
   const [title, setTitle] = useState('');
   const [blocks, setBlocks] = useState<Block[]>([]);
@@ -30,7 +32,7 @@ export function NoteEditorPage() {
     debounce((noteId: string, nextTitle: string, nextBlocks: Block[]) => {
       updateNote(noteId, { title: nextTitle, blocks: nextBlocks })
         .then(() => setSaving('saved'))
-        .catch(() => toast('Не удалось сохранить', 'error'));
+        .catch(() => toast(messages().editor.saveError, 'error'));
     }, 450),
   );
 
@@ -87,7 +89,7 @@ export function NoteEditorPage() {
         const meta = await importImage(file);
         added.push({ id: newId(), type: 'image', imageId: meta.id });
       } catch {
-        toast(`Не удалось добавить «${file.name}»`, 'error');
+        toast(fill(messages().editor.addImageError, { name: file.name }), 'error');
       }
     }
     if (added.length) changeBlocks([...blocksRef.current, ...added]);
@@ -97,29 +99,29 @@ export function NoteEditorPage() {
 
   const remove = async () => {
     await deleteNoteCascade(id);
-    toast('Удалено');
+    toast(messages().editor.deleted);
     navigate('/', { replace: true });
   };
 
   if (!loaded) {
-    return <div className="page page-loading">Загрузка…</div>;
+    return <div className="page page-loading">{m.common.loading}</div>;
   }
 
   return (
     <div className="page editor-page">
       <header className="topbar">
-        <button className="icon-btn" onClick={() => navigate('/')} aria-label="Назад" title="Назад">
+        <button className="icon-btn" onClick={() => navigate('/')} aria-label={m.common.back} title={m.common.back}>
           <ArrowLeft size={19} />
         </button>
         <div className="topbar-title">
           <span className={`save-dot ${saving === 'saving' ? 'is-saving' : ''}`} />
-          {saving === 'saving' ? 'Сохранение' : 'Сохранено'}
+          {saving === 'saving' ? m.editor.saving : m.editor.saved}
         </div>
         <div className="topbar-actions">
-          <button className="icon-btn" title="Добавить изображение" aria-label="Добавить изображение" onClick={() => fileRef.current?.click()}>
+          <button className="icon-btn" title={m.common.addImage} aria-label={m.common.addImage} onClick={() => fileRef.current?.click()}>
             <ImagePlus size={19} />
           </button>
-          <button className="icon-btn is-danger" title="Удалить" aria-label="Удалить" onClick={() => setConfirmDelete(true)}>
+          <button className="icon-btn is-danger" title={m.common.delete} aria-label={m.common.delete} onClick={() => setConfirmDelete(true)}>
             <Trash2 size={18} />
           </button>
         </div>
@@ -130,18 +132,18 @@ export function NoteEditorPage() {
           className="title-input"
           value={title}
           onChange={(e) => changeTitle(e.target.value)}
-          placeholder="Без названия"
-          aria-label="Название заметки"
+          placeholder={m.editor.titlePlaceholder}
+          aria-label={m.editor.titleLabel}
         />
 
-        <BlockEditor blocks={blocks} onChange={changeBlocks} placeholder="Текст заметки…" autoFocus />
+        <BlockEditor blocks={blocks} onChange={changeBlocks} placeholder={m.editor.textPlaceholder} autoFocus />
 
         <div className="editor-tools">
           <button className="btn" onClick={addText}>
-            <Plus size={15} /> Текст
+            <Plus size={15} /> {m.editor.addText}
           </button>
           <button className="btn" onClick={() => fileRef.current?.click()} disabled={importing}>
-            <ImagePlus size={15} /> {importing ? 'Обработка…' : 'Изображение'}
+            <ImagePlus size={15} /> {importing ? m.editor.processing : m.editor.image}
           </button>
         </div>
       </div>
@@ -157,8 +159,8 @@ export function NoteEditorPage() {
 
       <ConfirmDialog
         open={confirmDelete}
-        title="Удалить заметку?"
-        message={`«${title || 'Без названия'}» будет удалена. Это действие нельзя отменить.`}
+        title={m.editor.deleteTitle}
+        message={fill(m.editor.deleteMessage, { title: title || m.common.untitled })}
         onConfirm={remove}
         onCancel={() => setConfirmDelete(false)}
       />

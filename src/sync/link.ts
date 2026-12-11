@@ -1,4 +1,5 @@
 import pako from 'pako';
+import { messages } from '../i18n';
 
 export interface DeviceInfo {
   deviceId: string;
@@ -40,13 +41,13 @@ export function encodeSignal(payload: SignalPayload): string {
 
 export function decodeSignal(code: string): SignalPayload {
   const trimmed = code.trim().replace(/\s+/g, '');
-  if (!trimmed.startsWith(PREFIX)) throw new Error('Это не код pin tool');
+  if (!trimmed.startsWith(PREFIX)) throw new Error(messages().errors.notPinToolCode);
   let parsed: unknown;
   try {
     const json = pako.inflate(b64UrlToBytes(trimmed.slice(PREFIX.length)), { to: 'string' });
     parsed = JSON.parse(json);
   } catch {
-    throw new Error('Код повреждён — скопируйте его целиком');
+    throw new Error(messages().errors.corruptedCode);
   }
   const payload = parsed as SignalPayload;
   if (
@@ -56,7 +57,7 @@ export function decodeSignal(code: string): SignalPayload {
     typeof payload.sdp !== 'string' ||
     !payload.device?.deviceId
   ) {
-    throw new Error('Неподходящий код');
+    throw new Error(messages().errors.wrongCode);
   }
   return payload;
 }
@@ -110,7 +111,7 @@ export class PeerLink {
     pc.onconnectionstatechange = () => {
       const state = pc.connectionState;
       if (state === 'failed' || state === 'closed' || (state === 'disconnected' && this.dc?.readyState !== 'open')) {
-        this.fail(new Error('Соединение прервано'));
+        this.fail(new Error(messages().errors.connectionInterrupted));
       }
     };
   }
@@ -121,7 +122,7 @@ export class PeerLink {
     dc.onopen = () => {
       this.resolveOpen(dc);
     };
-    dc.onclose = () => this.fail(new Error('Канал закрыт'));
+    dc.onclose = () => this.fail(new Error(messages().errors.channelClosed));
     dc.onmessage = (event) => {
       this.onMessage?.(event.data as string | ArrayBuffer);
     };
@@ -141,7 +142,7 @@ export class PeerLink {
 
   waitOpen(timeoutMs = 25000): Promise<RTCDataChannel> {
     return new Promise((resolve, reject) => {
-      const timer = window.setTimeout(() => reject(new Error('Не удалось соединиться — попробуйте ещё раз')), timeoutMs);
+      const timer = window.setTimeout(() => reject(new Error(messages().errors.connectFailed)), timeoutMs);
       this.openPromise.then(
         (dc) => {
           window.clearTimeout(timer);
@@ -157,7 +158,7 @@ export class PeerLink {
 
   async applyAnswer(code: string): Promise<DeviceInfo> {
     const payload = decodeSignal(code);
-    if (payload.kind !== 'answer') throw new Error('Это не ответный код');
+    if (payload.kind !== 'answer') throw new Error(messages().errors.notAnswerCode);
     this.remote = payload.device;
     await this.pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp });
     return payload.device;
@@ -215,7 +216,7 @@ export async function createOffer(
   const offer = await pc.createOffer();
   await pc.setLocalDescription(offer);
   await waitForIce(pc);
-  if (!pc.localDescription) throw new Error('Не удалось создать приглашение');
+  if (!pc.localDescription) throw new Error(messages().errors.offerCreateFailed);
   const code = encodeSignal({ v: 1, kind: 'offer', sdp: pc.localDescription.sdp, device, share });
   return { link, code };
 }
@@ -226,7 +227,7 @@ export async function acceptOffer(
   stun: boolean,
 ): Promise<{ link: PeerLink; answerCode: string; remote: DeviceInfo; share: boolean }> {
   const payload = decodeSignal(code);
-  if (payload.kind !== 'offer') throw new Error('Нужен код-приглашение');
+  if (payload.kind !== 'offer') throw new Error(messages().errors.needOfferCode);
   const pc = new RTCPeerConnection({ iceServers: stun ? ICE_SERVERS : [] });
   const link = new PeerLink(pc);
   link.remote = payload.device;
@@ -235,7 +236,7 @@ export async function acceptOffer(
   const answer = await pc.createAnswer();
   await pc.setLocalDescription(answer);
   await waitForIce(pc);
-  if (!pc.localDescription) throw new Error('Не удалось создать ответ');
+  if (!pc.localDescription) throw new Error(messages().errors.answerCreateFailed);
   const answerCode = encodeSignal({ v: 1, kind: 'answer', sdp: pc.localDescription.sdp, device });
   return { link, answerCode, remote: payload.device, share: Boolean(payload.share) };
 }

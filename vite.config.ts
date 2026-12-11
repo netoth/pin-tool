@@ -17,7 +17,7 @@ export default defineConfig({
             manifest: {
               name: 'pin tool',
               short_name: 'pin tool',
-              description: 'Заметки и доски с пинами',
+              description: 'Notes and pin boards',
               theme_color: '#0d0d0d',
               background_color: '#0d0d0d',
               display: 'standalone',

@@ -1,86 +1,87 @@
 # pin tool
 
-Локальные заметки и доски с пинами. Без аккаунтов, облака и подписок: всё хранится на устройстве, а между устройствами данные передаются напрямую через WebRTC.
+Local-first notes and pin boards. No accounts, cloud, or subscriptions: everything is stored on your device, and data travels directly between devices over WebRTC.
 
-Приложение работает как PWA в браузере и как офлайн-приложение для Android (Capacitor).
+The app works as a PWA in the browser and as an offline Android app built with Capacitor.
 
-[**Скачать APK**](https://github.com/netoth/pin-tool/releases/latest/download/pin-tool.apk) · [Все релизы](https://github.com/netoth/pin-tool/releases)
+[**Download APK**](https://github.com/netoth/pin-tool/releases/latest/download/pin-tool.apk) · [All releases](https://github.com/netoth/pin-tool/releases)
 
-## Скриншоты
+## Screenshots
 
-| Заметки | Доска |
+| Notes | Board |
 | --- | --- |
-| ![Список заметок](docs/screenshots/notes.jpg) | ![Доска с окнами и пинами](docs/screenshots/board.jpg) |
+| ![Notes list](docs/screenshots/notes.jpg) | ![Board with windows and pins](docs/screenshots/board.jpg) |
 
-![Связка устройств](docs/screenshots/sync.jpg)
+![Device pairing](docs/screenshots/sync.jpg)
 
-## Возможности
+## Features
 
-- **Заметки** — заголовок, текстовые блоки и изображения. Всё сохраняется автоматически.
-- **Доски** — свободное поле с окнами, пинами и связями между ними.
-- **Окна и пины** — перетаскивание, изменение размера, масштаб и панорамирование доски.
-- **Связи** — соединяйте окна и пины, чтобы строить схемы и карты мыслей.
-- **Совместная работа** — отправляйте отдельную заметку или доску на другое устройство по QR-коду или текстовому коду.
-- **Связка устройств** — подключите телефон и компьютер один раз и синхронизируйте изменения.
-- **Офлайн** — после установки приложение не требует интернета для работы с заметками.
-- **Тёмный минималистичный интерфейс**.
+- **Notes** — title, text blocks, and images. Changes are saved automatically.
+- **Boards** — an infinite canvas with windows, pins, and connections.
+- **Windows and pins** — drag, resize, zoom, and pan the board.
+- **Connections** — link windows and pins to build diagrams and mind maps.
+- **Sharing** — send a single note or board to another device using a QR code or text code.
+- **Device pairing** — connect a phone and a computer once and sync changes.
+- **Offline** — no internet connection is required to work with notes after installation.
+- **Russian and English** — follows the device language automatically, with a manual switcher.
+- **Dark, minimalist interface**.
 
-## Установка на Android
+## Android installation
 
-1. Скачайте [pin-tool.apk](https://github.com/netoth/pin-tool/releases/latest/download/pin-tool.apk).
-2. При необходимости сверьте контрольную сумму:
+1. Download [pin-tool.apk](https://github.com/netoth/pin-tool/releases/latest/download/pin-tool.apk).
+2. Optionally verify the checksum:
 
    ```bash
    sha256sum pin-tool.apk
    ```
 
-   Значение для текущего релиза опубликовано рядом с APK в файле `pin-tool.apk.sha256`.
-3. Разрешите установку из неизвестных источников для браузера или файлового менеджера.
-4. Откройте APK и установите приложение.
+   The value for the current release is published next to the APK in `pin-tool.apk.sha256`.
+3. Allow installation from unknown sources for your browser or file manager.
+4. Open the APK and install the app.
 
-**Требования:** Android 6.0 (API 23) или новее. Приложению нужны разрешения на интернет (для WebRTC) и камеру (для сканирования QR-кодов).
+**Requirements:** Android 6.0 (API 23) or newer. The app needs internet access for WebRTC and camera access for QR scanning.
 
-> Текущий APK — **debug-сборка для ручной установки**. Она не предназначена для Google Play, помечена как debuggable и подписана debug-ключом. Обновления должны устанавливаться поверх приложения с той же подписью.
+> The current APK is a **debug build for manual installation**. It is not intended for Google Play, is marked as debuggable, and is signed with a debug key. Updates must be installed over an app with the same signature.
 
-## Данные и приватность
+## Data and privacy
 
-- Заметки, доски и изображения хранятся локально в IndexedDB браузера или WebView.
-- Нет учётной записи, облачного хранилища и серверной части приложения.
-- При синхронизации данные идут напрямую между устройствами по WebRTC. Для установки соединения используется публичный STUN-сервер, сами данные через него не проходят.
-- Пока соединение не установлено, данные никуда не отправляются.
-- Изображения передаются напрямую между устройствами.
+- Notes, boards, and images are stored locally in IndexedDB (browser or WebView).
+- There is no account, cloud storage, or application backend.
+- During sync, data travels directly between devices over WebRTC. A public STUN server is used to establish the connection; the data itself does not pass through it.
+- No data is sent anywhere until a connection is established.
+- Images are transferred directly between devices.
 
-## Ограничения
+## Limitations
 
-- Для синхронизации оба устройства должны быть открыты одновременно.
-- В сетях со строгим NAT или блокировкой WebRTC может потребоваться TURN-сервер. В текущей версии он не настроен.
-- Нет автоматического резервного копирования в облако. Для переноса данных используйте встроенную отправку заметок и досок.
-- Данные браузерной PWA и Android-приложения хранятся раздельно. Перенести их можно через функцию «Поделиться».
-- Мобильная версия и камера проверены не на всех устройствах.
+- Both devices must be open at the same time to sync.
+- Networks with strict NAT or blocked WebRTC may require a TURN server. One is not configured in the current version.
+- There is no automatic cloud backup. Use the built-in note and board sharing to move data.
+- Browser PWA data and Android app data are stored separately. Use the “Share” feature to move content between them.
+- The mobile version and camera have not been tested on every device.
 
-## Разработка
+## Development
 
-Нужны Node.js 20+, JDK 21 и Android SDK 35.
+Requires Node.js 20+, JDK 21, and Android SDK 35.
 
 ```bash
 npm ci
 
-# веб-версия для разработки
+# web development server
 npm run dev
 
-# production-сборка PWA
+# production PWA build
 npm run build
 
-# сборка Android APK
+# Android APK build
 npm run android:apk
 ```
 
-После сборки APK появится в корне проекта как `pin-tool.apk`. Скрипт `scripts/build-android.sh` сам находит локальный toolchain в `~/.local/opt/pin-tool-android`, а также учитывает переменные `JAVA_HOME`, `ANDROID_SDK_ROOT` и `PIN_TOOL_ANDROID_HOME`.
+The APK is placed in the project root as `pin-tool.apk`. `scripts/build-android.sh` automatically finds a local toolchain in `~/.local/opt/pin-tool-android` and respects `JAVA_HOME`, `ANDROID_SDK_ROOT`, and `PIN_TOOL_ANDROID_HOME`.
 
-### Стек
+### Stack
 
 React 19, TypeScript, Vite, Dexie (IndexedDB), WebRTC, Capacitor 7, qrcode, jsQR, pako.
 
-## Лицензия
+## License
 
 [MIT](LICENSE) © netoth

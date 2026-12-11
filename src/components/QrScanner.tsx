@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { Modal } from './Modal';
+import { useI18n } from '../i18n';
 
 interface QrScannerProps {
   open: boolean;
@@ -9,11 +10,12 @@ interface QrScannerProps {
 }
 
 export function QrScanner({ open, onClose, onResult }: QrScannerProps) {
+  const { m } = useI18n();
   const videoRef = useRef<HTMLVideoElement>(null);
   const resultRef = useRef(onResult);
   resultRef.current = onResult;
   const [error, setError] = useState('');
-  const [hint, setHint] = useState('Наведите камеру на QR-код');
+  const [hint, setHint] = useState(m.qr.hint);
 
   useEffect(() => {
     if (!open) return;
@@ -21,7 +23,7 @@ export function QrScanner({ open, onClose, onResult }: QrScannerProps) {
     let stream: MediaStream | null = null;
     let raf = 0;
     setError('');
-    setHint('Наведите камеру на QR-код');
+    setHint(m.qr.hint);
 
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -29,7 +31,7 @@ export function QrScanner({ open, onClose, onResult }: QrScannerProps) {
     (async () => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
-          throw new Error('Камера недоступна в этом браузере. Вставьте код текстом.');
+          throw new Error(m.qr.cameraUnavailableBrowser);
         }
         stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: 'environment' } },
@@ -41,7 +43,7 @@ export function QrScanner({ open, onClose, onResult }: QrScannerProps) {
         }
         const video = videoRef.current;
         if (!video || !ctx) {
-          throw new Error('Камера недоступна. Вставьте код текстом.');
+          throw new Error(m.qr.cameraUnavailable);
         }
         video.srcObject = stream;
         video.setAttribute('playsinline', 'true');
@@ -60,7 +62,7 @@ export function QrScanner({ open, onClose, onResult }: QrScannerProps) {
             if (found?.data) {
               cancelled = true;
               stream?.getTracks().forEach((t) => t.stop());
-              setHint('Код найден');
+              setHint(m.qr.found);
               resultRef.current(found.data.trim());
               return;
             }
@@ -69,7 +71,7 @@ export function QrScanner({ open, onClose, onResult }: QrScannerProps) {
         };
         raf = requestAnimationFrame(tick);
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Не удалось открыть камеру');
+        if (!cancelled) setError(err instanceof Error ? err.message : m.qr.openError);
       }
     })();
 
@@ -78,10 +80,10 @@ export function QrScanner({ open, onClose, onResult }: QrScannerProps) {
       cancelAnimationFrame(raf);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [open]);
+  }, [open, m]);
 
   return (
-    <Modal open={open} title="Сканировать QR" onClose={onClose}>
+    <Modal open={open} title={m.qr.title} onClose={onClose}>
       <div className="scanner">
         <video ref={videoRef} muted playsInline />
         <div className="scanner-frame" aria-hidden="true" />

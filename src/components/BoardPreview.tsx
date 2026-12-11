@@ -1,6 +1,8 @@
 import type { Edge, Pin, Win } from '../types';
+import { useI18n } from '../i18n';
 
 export function BoardPreview({ windows, pins, edges }: { windows: Win[]; pins: Pin[]; edges: Edge[] }) {
+  const { m } = useI18n();
   const liveWins = windows.filter((w) => !w.deletedAt);
   const livePins = pins.filter((p) => !p.deletedAt);
   const liveEdges = edges.filter((e) => !e.deletedAt);
@@ -14,7 +16,7 @@ export function BoardPreview({ windows, pins, edges }: { windows: Win[]; pins: P
   if (pts.length === 0) {
     return (
       <div className="board-preview board-preview-empty">
-        <span>пины</span>
+        <span>{m.common.pinsLabel}</span>
       </div>
     );
   }
