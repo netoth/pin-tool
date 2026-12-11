@@ -2,4 +2,7 @@ node_modules/
 .vite/
 *.log
 *.apk
+*.jks
+*.keystore
+android/keystore.properties
 .DS_Store
