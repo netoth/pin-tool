@@ -1,0 +1,5 @@
+node_modules/
+.vite/
+*.log
+*.apk
+.DS_Store

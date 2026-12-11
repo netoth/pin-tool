@@ -28,6 +28,8 @@ import { toast } from '../lib/toast';
 
 type Tool = 'select' | 'pin' | 'scissors';
 
+const SUPPORTS_ZOOM = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('zoom', '1.2');
+
 /**
  * The connection dot is a 32px hit area offset by -8px from the window's
  * top-right corner (see `.win-dot` in styles.css). Accounting for the 1px
@@ -744,7 +746,10 @@ export function BoardPage() {
           onPointerCancel={onCanvasPointerUp}
         >
           <div className="world" style={{ transform: `translate(${Math.round(pan.x)}px, ${Math.round(pan.y)}px)` }}>
-            <div className="world-scale" style={{ zoom: scale }}>
+            <div
+              className="world-scale"
+              style={SUPPORTS_ZOOM ? { zoom: scale } : { transform: `scale(${scale})`, transformOrigin: '0 0' }}
+            >
               <svg className="edge-layer" width="1" height="1" aria-hidden="true">
                 {edgeShapes.map(({ edge, a, b }) => (
                   <g key={edge.id}>

@@ -1,7 +1,23 @@
 import { createRoot } from 'react-dom/client';
+import { Capacitor } from '@capacitor/core';
 import { App } from './App';
 import { initDevice } from './db';
 import './styles.css';
+
+if (Capacitor.isNativePlatform()) {
+  // The Android app is updated together with its bundled assets, so the PWA
+  // service worker would only risk serving an older copy of the app.
+  navigator.serviceWorker
+    ?.getRegistrations()
+    .then((registrations) => Promise.all(registrations.map((registration) => registration.unregister())))
+    .catch(() => undefined);
+  if (typeof caches !== 'undefined') {
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+      .catch(() => undefined);
+  }
+}
 
 initDevice()
   .catch((error) => console.error('Не удалось инициализировать устройство', error))
