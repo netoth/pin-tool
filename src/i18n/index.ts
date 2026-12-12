@@ -80,6 +80,18 @@ function emit(): void {
 
 applyDocumentLanguage();
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('languagechange', () => {
+    if (preference !== 'system') return;
+    const next = resolveLanguage(preference);
+    if (next === language) return;
+    language = next;
+    pack = packs[language];
+    applyDocumentLanguage();
+    emit();
+  });
+}
+
 export function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

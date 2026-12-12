@@ -48,7 +48,7 @@ export function NotesPage() {
 
   const duplicate = async (note: NoteOrBoard) => {
     const copy = await duplicateNote(note.id);
-    if (copy) toast(m.notes.duplicateToast);
+    if (copy) toast(note.kind === 'board' ? m.notes.duplicateBoardToast : m.notes.duplicateToast);
   };
 
   const remove = async () => {
@@ -172,10 +172,12 @@ export function NotesPage() {
 
       <ConfirmDialog
         open={Boolean(deleting)}
-        title={m.notes.deleteTitle}
+        title={deleting?.kind === 'board' ? m.notes.deleteBoardTitle : m.notes.deleteTitle}
         message={
           deleting
-            ? fill(m.notes.deleteMessage, { title: deleting.title || m.common.untitled })
+            ? fill(deleting.kind === 'board' ? m.notes.deleteBoardMessage : m.notes.deleteMessage, {
+                title: deleting.title || m.common.untitled,
+              })
             : ''
         }
         onConfirm={remove}

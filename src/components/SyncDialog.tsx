@@ -183,7 +183,7 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
             if (sharedRef.current) {
               setStatus(
                 fill(m.sync.recordsReceivedBoard, {
-                  records: `${count} ${pluralize(count, 'recordReceived')}`,
+                  records: `${count} ${pluralize(count, 'record')}`,
                 }),
               );
             }
@@ -191,7 +191,7 @@ export function SyncDialog({ open, onClose }: SyncDialogProps) {
         },
         onRemoteImages: (count) => {
           if (count > 0) {
-            toast(fill(m.sync.imagesReceived, { images: `${count} ${pluralize(count, 'imageReceived')}` }));
+            toast(fill(m.sync.imagesReceived, { images: `${count} ${pluralize(count, 'image')}` }));
           }
         },
         onClosed: () => {
