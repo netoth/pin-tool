@@ -961,6 +961,7 @@ h2 {
 .edge-hit {
   stroke: transparent;
   stroke-width: 20;
+  fill: none;
   pointer-events: stroke;
   cursor: crosshair;
   vector-effect: non-scaling-stroke;
@@ -1061,26 +1062,34 @@ h2 {
   height: 32px;
   display: grid;
   place-items: center;
+  padding: 0;
   z-index: 2;
   cursor: crosshair;
   touch-action: none;
 }
+/* A single light handle starts a connection; the other end of the thread is
+   free to slide along any point of a window border. */
 .win-dot span {
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
-  background: #121212;
-  border: 1.5px solid #6f6f6f;
+  background: #d9d9d9;
+  border: 1.5px solid #f2f2f2;
   box-shadow: 0 0 0 2px #141414;
   transition:
     background 0.12s,
     border-color 0.12s,
+    box-shadow 0.12s,
     transform 0.12s;
 }
-.win-dot:hover span {
-  background: #e9e9e9;
-  border-color: #e9e9e9;
-  transform: scale(1.12);
+.win-dot:hover span,
+.win-dot:focus-visible span {
+  background: #fff;
+  border-color: #fff;
+  box-shadow:
+    0 0 0 2px #141414,
+    0 0 10px rgba(255, 255, 255, 0.45);
+  transform: scale(1.15);
 }
 .win-body {
   padding: 11px 12px 12px;

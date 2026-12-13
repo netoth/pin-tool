@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, MoreHorizontal, Plus, Scissors, Share2, Pin as PinIcon, Trash2 } from 'lucide-react';
 import type { Board, Edge, Endpoint, Pin, Win } from '../types';
@@ -31,13 +31,58 @@ type Tool = 'select' | 'pin' | 'scissors';
 
 const SUPPORTS_ZOOM = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('zoom', '1.2');
 
+interface Point {
+  x: number;
+  y: number;
+}
+
+interface Anchor extends Point {
+  nx: number;
+  ny: number;
+}
+
+const DEFAULT_WIN_HEIGHT = 110;
+
 /**
- * The connection dot is a 32px hit area offset by -8px from the window's
- * top-right corner (see `.win-dot` in styles.css). Accounting for the 1px
- * window border, its visible center sits 9px inside the corner, so edges
- * anchor to that point instead of the raw corner.
+ * Point where the line from the window centre toward `towards` leaves the
+ * window border, with the outward normal of the crossed side. The anchor can
+ * slide along any side of the window, so a thread never has to leave from a
+ * fixed midpoint.
  */
-const WIN_DOT_INSET = 9;
+function edgeAnchor(win: Win, height: number, towards: Point): Anchor {
+  const h = Math.max(1, height);
+  const cx = win.x + win.width / 2;
+  const cy = win.y + h / 2;
+  const dx = towards.x - cx;
+  const dy = towards.y - cy;
+  if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) {
+    return { x: cx, y: win.y, nx: 0, ny: -1 };
+  }
+  const halfW = win.width / 2;
+  const halfH = h / 2;
+  const tx = dx === 0 ? Infinity : halfW / Math.abs(dx);
+  const ty = dy === 0 ? Infinity : halfH / Math.abs(dy);
+  if (tx <= ty) {
+    return { x: cx + Math.sign(dx) * halfW, y: cy + dy * tx, nx: Math.sign(dx), ny: 0 };
+  }
+  return { x: cx + dx * ty, y: cy + Math.sign(dy) * halfH, nx: 0, ny: Math.sign(dy) };
+}
+
+function direction(from: Point, to: Point): Point {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy);
+  return len > 0.001 ? { x: dx / len, y: dy / len } : { x: 0, y: 0 };
+}
+
+/** Cubic Bézier that leaves each endpoint along its own normal. */
+function curvePath(a: Anchor, b: Anchor): string {
+  const dist = Math.hypot(b.x - a.x, b.y - a.y);
+  const pull = Math.min(dist * 0.42, 300);
+  return `M ${a.x} ${a.y} C ${a.x + a.nx * pull} ${a.y + a.ny * pull}, ${b.x + b.nx * pull} ${
+    b.y + b.ny * pull
+  }, ${b.x} ${b.y}`;
+}
 
 interface ConnectState {
   from: Endpoint;
@@ -55,6 +100,7 @@ export function BoardPage() {
   const navigate = useNavigate();
   const { m } = useI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
+  const worldRef = useRef<HTMLDivElement>(null);
   const boardMenuRef = useRef<HTMLDivElement>(null);
 
   const [board, setBoard] = useState<Board | null>(null);
@@ -77,6 +123,17 @@ export function BoardPage() {
   const [movingPin, setMovingPin] = useState<string | null>(null);
   const [stack, setStack] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
+  const [winHeights, setWinHeights] = useState<Record<string, number>>({});
+
+  // Everything about a window that can change how tall it renders. Positions
+  // are excluded so dragging does not remeasure on every pointer move.
+  const heightKey = useMemo(
+    () =>
+      wins
+        .map((w) => `${w.id}|${w.collapsed}|${w.width}|${w.title}|${JSON.stringify(w.blocks)}`)
+        .join('\n'),
+    [wins],
+  );
 
   const winsRef = useRef(wins);
   const panRef = useRef(pan);
@@ -173,6 +230,45 @@ export function BoardPage() {
     }
     setPan({ x: Math.round(el.clientWidth / 2), y: Math.round(el.clientHeight / 2) });
   }, [ready, id]);
+
+  // Window height depends on its content, so measure rendered windows to find
+  // where a connection can actually leave their borders.
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const root = worldRef.current;
+    if (!root) return;
+
+    const measure = () => {
+      const currentScale = scaleRef.current || 1;
+      const next: Record<string, number> = {};
+      for (const el of root.querySelectorAll<HTMLElement>('.win')) {
+        const node = el.dataset.node;
+        if (!node?.startsWith('w:')) continue;
+        const height = el.getBoundingClientRect().height / currentScale;
+        if (height > 0) next[node.slice(2)] = Math.round(height * 10) / 10;
+      }
+      setWinHeights((prev) => {
+        const prevKeys = Object.keys(prev);
+        const nextKeys = Object.keys(next);
+        if (
+          prevKeys.length === nextKeys.length &&
+          nextKeys.every((key) => Math.abs((prev[key] ?? -1) - next[key]) < 0.5)
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
+    measure();
+
+    // Images finish loading after the first paint and change the height
+    // without touching window data, so observe the rendered boxes as well.
+    const observer = new ResizeObserver(measure);
+    for (const el of root.querySelectorAll('.win')) observer.observe(el);
+
+    return () => observer.disconnect();
+  }, [ready, heightKey, editing, scale]);
 
   useEffect(() => {
     if (!ready) return;
@@ -399,19 +495,25 @@ export function BoardPage() {
 
   /* ------------------------------ connections ------------------------------- */
 
-  const nodePosition = (endpoint: Endpoint): { x: number; y: number } | null => {
+  const heightOf = (win: Win) => winHeights[win.id] ?? (win.collapsed ? 26 : DEFAULT_WIN_HEIGHT);
+
+  /** Anchor of an endpoint when the connection heads toward `towards`. */
+  const connectAnchor = (endpoint: Endpoint, towards: Point): Anchor | null => {
     if (endpoint.kind === 'window') {
       const win = wins.find((w) => w.id === endpoint.id);
-      return win ? { x: win.x + win.width - WIN_DOT_INSET, y: win.y + WIN_DOT_INSET } : null;
+      if (!win) return null;
+      return edgeAnchor(win, heightOf(win), towards);
     }
     const pin = pins.find((p) => p.id === endpoint.id);
-    return pin ? { x: pin.gx * GRID, y: pin.gy * GRID } : null;
+    if (!pin) return null;
+    const point = { x: pin.gx * GRID, y: pin.gy * GRID };
+    const dir = direction(point, towards);
+    return { ...point, nx: dir.x, ny: dir.y };
   };
 
   const beginConnectDrag = (from: Endpoint, clientX: number, clientY: number) => {
-    const start = nodePosition(from);
-    if (!start) return;
     const origin = toWorld(clientX, clientY);
+    if (!connectAnchor(from, origin)) return;
     setConnect({ from, x: origin.x, y: origin.y });
 
     const move = (ev: PointerEvent) => {
@@ -624,22 +726,45 @@ export function BoardPage() {
   const edgeShapes = useMemo(() => {
     const winMap = new Map(wins.map((w) => [w.id, w]));
     const pinMap = new Map(pins.map((p) => [p.id, p]));
-    const pos = (endpoint: Endpoint) => {
+    const heightOf = (win: Win) => winHeights[win.id] ?? (win.collapsed ? 26 : DEFAULT_WIN_HEIGHT);
+    const centerOf = (endpoint: Endpoint): Point | null => {
       if (endpoint.kind === 'window') {
         const w = winMap.get(endpoint.id);
-        return w ? { x: w.x + w.width - WIN_DOT_INSET, y: w.y + WIN_DOT_INSET } : null;
+        return w ? { x: w.x + w.width / 2, y: w.y + heightOf(w) / 2 } : null;
       }
       const p = pinMap.get(endpoint.id);
       return p ? { x: p.gx * GRID, y: p.gy * GRID } : null;
     };
+    const anchorOf = (endpoint: Endpoint, towards: Point): Anchor | null => {
+      if (endpoint.kind === 'window') {
+        const w = winMap.get(endpoint.id);
+        return w ? edgeAnchor(w, heightOf(w), towards) : null;
+      }
+      const p = pinMap.get(endpoint.id);
+      return p ? { x: p.gx * GRID, y: p.gy * GRID, nx: 0, ny: 0 } : null;
+    };
     return edges
       .map((edge) => {
-        const a = pos(edge.a);
-        const b = pos(edge.b);
-        return a && b ? { edge, a, b } : null;
+        const centerA = centerOf(edge.a);
+        const centerB = centerOf(edge.b);
+        if (!centerA || !centerB) return null;
+        const a = anchorOf(edge.a, centerB);
+        const b = anchorOf(edge.b, centerA);
+        if (!a || !b) return null;
+        if (edge.a.kind === 'pin') {
+          const n = direction(a, b);
+          a.nx = n.x;
+          a.ny = n.y;
+        }
+        if (edge.b.kind === 'pin') {
+          const n = direction(b, a);
+          b.nx = n.x;
+          b.ny = n.y;
+        }
+        return { edge, path: curvePath(a, b) };
       })
-      .filter((x): x is { edge: Edge; a: { x: number; y: number }; b: { x: number; y: number } } => Boolean(x));
-  }, [edges, wins, pins]);
+      .filter((x): x is { edge: Edge; path: string } => Boolean(x));
+  }, [edges, wins, pins, winHeights]);
 
   // Windows are painted in DOM order, so the last entry in `stack` is on top.
   const orderedWins = useMemo(() => {
@@ -746,21 +871,22 @@ export function BoardPage() {
           onPointerUp={onCanvasPointerUp}
           onPointerCancel={onCanvasPointerUp}
         >
-          <div className="world" style={{ transform: `translate(${Math.round(pan.x)}px, ${Math.round(pan.y)}px)` }}>
+          <div
+            className="world"
+            ref={worldRef}
+            style={{ transform: `translate(${Math.round(pan.x)}px, ${Math.round(pan.y)}px)` }}
+          >
             <div
               className="world-scale"
               style={SUPPORTS_ZOOM ? { zoom: scale } : { transform: `scale(${scale})`, transformOrigin: '0 0' }}
             >
               <svg className="edge-layer" width="1" height="1" aria-hidden="true">
-                {edgeShapes.map(({ edge, a, b }) => (
+                {edgeShapes.map(({ edge, path }) => (
                   <g key={edge.id}>
-                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="edge-line" />
+                    <path d={path} className="edge-line" />
                     {tool === 'scissors' && (
-                      <line
-                        x1={a.x}
-                        y1={a.y}
-                        x2={b.x}
-                        y2={b.y}
+                      <path
+                        d={path}
                         className="edge-hit"
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
@@ -772,9 +898,13 @@ export function BoardPage() {
                   </g>
                 ))}
                 {connect && (() => {
-                  const start = nodePosition(connect.from);
+                  const start = connectAnchor(connect.from, { x: connect.x, y: connect.y });
                   if (!start) return null;
-                  return <line x1={start.x} y1={start.y} x2={connect.x} y2={connect.y} className="edge-line edge-temp" />;
+                  const end: Anchor = { x: connect.x, y: connect.y, nx: 0, ny: 0 };
+                  const back = direction(end, start);
+                  end.nx = back.x;
+                  end.ny = back.y;
+                  return <path d={curvePath(start, end)} className="edge-line edge-temp" />;
                 })()}
               </svg>
 
