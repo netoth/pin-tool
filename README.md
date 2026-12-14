@@ -20,8 +20,8 @@ The app works as a PWA in the browser and as an offline Android app built with C
 - **Boards** — an infinite canvas with windows, pins, and connections.
 - **Windows and pins** — drag, resize, zoom, and pan the board.
 - **Connections** — link windows and pins to build diagrams and mind maps.
-- **Sharing** — send a single note or board to another device using a QR code or text code.
-- **Device pairing** — connect a phone and a computer once and sync changes.
+- **Sharing** — send a single note or board to a paired device in one click, or fall back to a QR code or text code.
+- **Device pairing** — pair a phone and a computer once with a 6-digit PIN and a matching safety code. Paired devices are remembered locally and shown as online or offline.
 - **Offline** — no internet connection is required to work with notes after installation.
 - **Russian and English** — follows the device language automatically, with a manual switcher.
 - **Dark, minimalist interface**.
@@ -47,13 +47,14 @@ The app works as a PWA in the browser and as an offline Android app built with C
 
 - Notes, boards, and images are stored locally in IndexedDB (browser or WebView).
 - There is no account, cloud storage, or application backend.
-- During sync, data travels directly between devices over WebRTC. A public STUN server is used to establish the connection; the data itself does not pass through it.
+- During a transfer, data travels directly between devices over WebRTC. Public Nostr relays are used only for signalling, and a public STUN server helps establish the connection; the note content does not pass through them.
 - No data is sent anywhere until a connection is established.
 - Images are transferred directly between devices.
 
 ## Limitations
 
-- Both devices must be open at the same time to sync.
+- Both apps must be open at the same time to pair or send. There is no background delivery and no full device sync — sharing sends one note or board at a time.
+- Public relays may be blocked or unreliable on some networks. If pairing fails, use the QR code transfer; the relay list can be changed under Devices → Advanced.
 - Networks with strict NAT or blocked WebRTC may require a TURN server. One is not configured in the current version.
 - There is no automatic cloud backup. Use the built-in note and board sharing to move data.
 - Browser PWA data and Android app data are stored separately. Use the “Share” feature to move content between them.

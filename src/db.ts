@@ -10,7 +10,7 @@ import type {
   Meta,
   Note,
   NoteOrBoard,
-  Peer,
+  PairedDevice,
   Pin,
   Snapshot,
   Win,
@@ -28,7 +28,7 @@ class PinDB extends Dexie {
   images!: Table<ImageRec, string>;
   imageMeta!: Table<ImageMeta, string>;
   meta!: Table<KV, string>;
-  peers!: Table<Peer, string>;
+  pairedDevices!: Table<PairedDevice, string>;
 
   constructor() {
     super('pintool');
@@ -41,6 +41,17 @@ class PinDB extends Dexie {
       imageMeta: 'id',
       meta: 'key',
       peers: 'id',
+    });
+    // Full device sync is gone: drop its peer history and keep an address book
+    // of devices that were explicitly paired for one-click sharing.
+    this.version(2).stores({
+      peers: null,
+      pairedDevices: 'id, name, pairedAt, lastSeenAt',
+    });
+    // Version 2 shipped without nulling the old table, so drop it explicitly
+    // for databases created by early builds of the pairing update.
+    this.version(3).stores({
+      peers: null,
     });
   }
 }
@@ -427,19 +438,8 @@ export async function deleteEdge(id: ID): Promise<void> {
 }
 
 /* ------------------------------------------------------------------ */
-/* snapshot / merge (device sync)                                      */
+/* snapshot / merge (sharing)                                          */
 /* ------------------------------------------------------------------ */
-
-export async function buildSnapshot(): Promise<Snapshot> {
-  const [notes, windows, pins, edges, images] = await Promise.all([
-    db.notes.toArray(),
-    db.windows.toArray(),
-    db.pins.toArray(),
-    db.edges.toArray(),
-    db.imageMeta.toArray(),
-  ]);
-  return { v: 1, notes, windows, pins, edges, images };
-}
 
 export async function buildSnapshotForNote(noteId: ID): Promise<Snapshot | null> {
   const note = await db.notes.get(noteId);
@@ -527,20 +527,3 @@ export async function putImage(blob: Blob, meta: Omit<ImageMeta, 'id'>, id: stri
   });
 }
 
-/* ------------------------------------------------------------------ */
-/* peers                                                               */
-/* ------------------------------------------------------------------ */
-
-export async function upsertPeer(id: ID, name: string): Promise<void> {
-  const existing = await db.peers.get(id);
-  if (!existing) {
-    await db.peers.put({ id, name, addedAt: Date.now() });
-  } else if (existing.name !== name) {
-    await db.peers.put({ ...existing, name });
-  }
-}
-
-export async function touchPeer(id: ID): Promise<void> {
-  const peer = await db.peers.get(id);
-  if (peer) await db.peers.put({ ...peer, lastSyncAt: Date.now() });
-}

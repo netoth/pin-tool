@@ -1,30 +1,37 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { Camera, Check, ClipboardCopy, Loader2, Share2 } from 'lucide-react';
-import { buildSnapshotForNote, deviceId, deviceName, getStunEnabled } from '../db';
-import type { NoteOrBoard } from '../types';
+import { Camera, Check, ClipboardCopy, Loader2, MonitorSmartphone, QrCode, Send, Share2 } from 'lucide-react';
+import { buildSnapshotForNote, db, deviceId, deviceName, getStunEnabled } from '../db';
+import type { NoteOrBoard, PairedDevice } from '../types';
 import { Modal } from './Modal';
 import { QrScanner } from './QrScanner';
 import { createOffer, PeerLink } from '../sync/link';
 import { SyncSession } from '../sync/session';
 import { toast } from '../lib/toast';
+import { useLive } from '../lib/useLive';
+import { useDevices } from '../lib/useDevices';
+import { formatWhen } from '../lib/format';
+import { presence } from '../net/presence';
 import { fill, messages, pluralize, useI18n } from '../i18n';
 
-type Stage = 'starting' | 'host-wait' | 'host-answer' | 'connecting' | 'sending' | 'done';
+type Stage = 'choose' | 'starting' | 'host-wait' | 'host-answer' | 'connecting' | 'sending' | 'done';
 
 interface ShareDialogProps {
   open: boolean;
   note: NoteOrBoard | null;
   onClose: () => void;
+  onPair?: () => void;
 }
 
 function errText(error: unknown): string {
   return error instanceof Error ? error.message : messages().common.genericError;
 }
 
-export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
+export function ShareDialog({ open, note, onClose, onPair }: ShareDialogProps) {
   const { m } = useI18n();
-  const [stage, setStage] = useState<Stage>('starting');
+  const devices = useLive(() => db.pairedDevices.toArray(), [], [] as PairedDevice[]);
+  const { online } = useDevices();
+  const [stage, setStage] = useState<Stage>('choose');
   const [busy, setBusy] = useState(false);
   const [offerCode, setOfferCode] = useState('');
   const [inputCode, setInputCode] = useState('');
@@ -32,13 +39,21 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
   const [error, setError] = useState('');
   const [qr, setQr] = useState<string | null>(null);
   const [scan, setScan] = useState<null | 'answer'>(null);
+  const [sendingTo, setSendingTo] = useState<PairedDevice | null>(null);
 
   const linkRef = useRef<PeerLink | null>(null);
   const sessionRef = useRef<SyncSession | null>(null);
   const noteRef = useRef<NoteOrBoard | null>(null);
   const closingRef = useRef(false);
+  const openRef = useRef(false);
 
   const label = note?.title.trim() || m.common.untitled;
+  const sorted = [...devices].sort((a, b) => {
+    const aOnline = online[a.id] ? 1 : 0;
+    const bOnline = online[b.id] ? 1 : 0;
+    if (aOnline !== bOnline) return bOnline - aOnline;
+    return b.pairedAt - a.pairedAt;
+  });
 
   const closeLink = () => {
     closingRef.current = true;
@@ -49,12 +64,9 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
     closingRef.current = false;
   };
 
-  useEffect(() => {
-    if (!open || !note) return;
-    let cancelled = false;
-    noteRef.current = note;
+  const resetView = () => {
     closeLink();
-    setStage('starting');
+    setStage('choose');
     setBusy(false);
     setOfferCode('');
     setInputCode('');
@@ -62,46 +74,24 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
     setError('');
     setQr(null);
     setScan(null);
+    setSendingTo(null);
+  };
 
-    (async () => {
-      const stun = await getStunEnabled().catch(() => true);
-      const { link, code } = await createOffer({ deviceId: deviceId(), name: deviceName() }, stun, true);
-      if (cancelled) {
-        link.close();
-        return;
-      }
-      linkRef.current = link;
-      setOfferCode(code);
-      setStage('host-wait');
-      setStatus(m.share.showQr);
-    })().catch((err) => {
-      if (cancelled) return;
-      setError(errText(err));
-      setStage('starting');
-    });
-
-    return () => {
-      cancelled = true;
-    };
-    // The generated code must not restart when the language changes.
+  useEffect(() => {
+    openRef.current = open;
+    if (!open) {
+      resetView();
+      return;
+    }
+    noteRef.current = note;
+    resetView();
+    // Only reset when the dialog opens or switches note.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, note?.id]);
 
   useEffect(() => {
-    if (open) return;
-    closeLink();
-    setStage('starting');
-    setBusy(false);
-    setOfferCode('');
-    setInputCode('');
-    setStatus('');
-    setError('');
-    setQr(null);
-    setScan(null);
-  }, [open]);
-
-  useEffect(() => {
     return () => {
+      openRef.current = false;
       closingRef.current = true;
       sessionRef.current?.dispose();
       linkRef.current?.close();
@@ -138,6 +128,64 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
       toast(m.common.copied);
     } catch {
       toast(m.common.copyFailed, 'error');
+    }
+  };
+
+  const sendToDevice = async (device: PairedDevice) => {
+    const active = noteRef.current;
+    if (!active) return;
+    setBusy(true);
+    setError('');
+    setSendingTo(device);
+    setStage('sending');
+    setStatus(m.share.waitingConfirm);
+    try {
+      await presence.send(device.id, active.id, (next) => {
+        if (next.phase === 'waiting') setStatus(m.share.waitingConfirm);
+        else if (next.phase === 'sending') {
+          setStatus(fill(m.share.sendingImages, { sent: next.sent ?? 0, total: next.total ?? 0 }));
+        } else setStatus(m.share.finishing);
+      });
+      setStage('done');
+      setStatus(fill(m.share.sentTo, { name: device.name }));
+      toast(active.kind === 'board' ? m.share.boardSent : m.share.sent);
+    } catch (err) {
+      setError(errText(err));
+      setStatus('');
+      setStage('choose');
+      toast(errText(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const beginQr = async () => {
+    const active = noteRef.current;
+    if (!active) return;
+    closeLink();
+    setStage('starting');
+    setBusy(true);
+    setError('');
+    setStatus(m.share.preparing);
+    setOfferCode('');
+    setInputCode('');
+    try {
+      const stun = await getStunEnabled().catch(() => true);
+      const { link, code } = await createOffer({ deviceId: deviceId(), name: deviceName() }, stun, true);
+      if (!openRef.current) {
+        link.close();
+        return;
+      }
+      linkRef.current = link;
+      setOfferCode(code);
+      setStage('host-wait');
+      setStatus(m.share.showQr);
+    } catch (err) {
+      setError(errText(err));
+      setStage('choose');
+      setStatus('');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -191,6 +239,16 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
     void applyAnswer(code);
   };
 
+  const backToChoose = () => {
+    closeLink();
+    setStage('choose');
+    setError('');
+    setStatus('');
+    setOfferCode('');
+    setInputCode('');
+    setScan(null);
+  };
+
   return (
     <>
       <Modal open={open} title={m.share.title} onClose={onClose} wide>
@@ -207,9 +265,63 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
             </div>
           </div>
 
+          {stage === 'choose' && (
+            <>
+              {sorted.length === 0 ? (
+                <div className="sync-actions">
+                  <p className="step-note">{m.share.noDevices}</p>
+                  {onPair && (
+                    <button className="btn" onClick={onPair}>
+                      <MonitorSmartphone size={15} /> {m.share.pairDevice}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="share-devices">
+                  <ul className="peer-list">
+                    {sorted.map((device) => (
+                      <li key={device.id}>
+                        <div>
+                          <strong>{device.name}</strong>
+                          <span className="muted small device-state">
+                            <span className={`device-dot ${online[device.id] ? 'is-online' : ''}`} />
+                            {online[device.id]
+                              ? m.devices.online
+                              : device.lastSeenAt
+                                ? fill(m.devices.lastSeen, { when: formatWhen(device.lastSeenAt) })
+                                : m.devices.offline}
+                          </span>
+                        </div>
+                        <button
+                          className="btn btn-sm btn-primary"
+                          disabled={!online[device.id] || busy}
+                          onClick={() => void sendToDevice(device)}
+                        >
+                          <Send size={14} /> {m.share.sendTo}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="muted small">{m.share.pairedHint}</p>
+                </div>
+              )}
+
+              <button className="btn share-qr-button" onClick={() => void beginQr()} disabled={busy}>
+                <QrCode size={15} /> {m.share.qrFallback}
+              </button>
+              {error && <p className="form-error">{error}</p>}
+              <div className="row row-end">
+                <button className="btn" onClick={onClose}>
+                  {m.common.close}
+                </button>
+              </div>
+              <p className="muted small">{m.share.privacy}</p>
+            </>
+          )}
+
           {stage === 'starting' && (
             <div className="sync-waiting">
-              <Loader2 size={18} className="spin" /> {m.share.preparing}
+              <Loader2 size={18} className="spin" /> {status || m.share.preparing}
             </div>
           )}
 
@@ -231,13 +343,14 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
               </div>
               {error && <p className="form-error">{error}</p>}
               <div className="row row-end">
-                <button className="btn" onClick={onClose}>
-                  {m.common.close}
+                <button className="btn" onClick={backToChoose}>
+                  {m.share.back}
                 </button>
                 <button className="btn btn-primary" disabled={!offerCode} onClick={() => setStage('host-answer')}>
                   {m.share.pasteAnswer}
                 </button>
               </div>
+              <p className="muted small">{m.share.privacy}</p>
             </>
           )}
 
@@ -255,7 +368,7 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
                 <button className="btn" onClick={() => setScan('answer')}>
                   <Camera size={15} /> {m.common.scan}
                 </button>
-                <button className="btn btn-primary" disabled={!inputCode.trim() || busy} onClick={() => applyAnswer(inputCode)}>
+                <button className="btn btn-primary" disabled={!inputCode.trim() || busy} onClick={() => void applyAnswer(inputCode)}>
                   {busy ? <Loader2 size={15} className="spin" /> : <Check size={15} />} {m.share.send}
                 </button>
               </div>
@@ -268,12 +381,12 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
             </>
           )}
 
-          {(stage === 'connecting' || stage === 'sending') && (
+          {stage === 'connecting' || stage === 'sending' ? (
             <div className="sync-waiting sync-waiting-big">
               <Loader2 size={22} className="spin" />
               <span>{status || (stage === 'sending' ? m.share.sending : m.share.connecting)}</span>
             </div>
-          )}
+          ) : null}
 
           {stage === 'done' && (
             <>
@@ -287,10 +400,6 @@ export function ShareDialog({ open, note, onClose }: ShareDialogProps) {
                 </button>
               </div>
             </>
-          )}
-
-          {stage === 'host-wait' && (
-            <p className="muted small">{m.share.privacy}</p>
           )}
         </div>
       </Modal>

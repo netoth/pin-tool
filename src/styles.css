@@ -1325,6 +1325,43 @@ h2 {
   font-size: 13px;
   font-weight: 600;
 }
+.share-devices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.share-qr-button {
+  width: 100%;
+}
+.device-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.device-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #4a4a4a;
+}
+.device-dot.is-online {
+  background: #e9e9e9;
+  box-shadow: 0 0 0 3px rgba(233, 233, 233, 0.1);
+}
+.device-error {
+  color: #cf9a9a;
+}
+.check-sm {
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: #8f8f8f;
+}
+.check-sm input {
+  width: 13px;
+  height: 13px;
+}
 .sync-actions {
   display: grid;
   gap: 10px;
@@ -1437,6 +1474,90 @@ h2 {
   font-size: 12px;
   color: #9a9a9a;
 }
+.pair-pin {
+  padding: 14px 10px;
+  border: 1px solid #2e2e2e;
+  border-radius: 14px;
+  background: #131313;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 34px;
+  letter-spacing: 0.22em;
+  font-variant-numeric: tabular-nums;
+  color: #f0f0f0;
+}
+.pair-pin-input {
+  width: 100%;
+  padding: 14px 12px;
+  border: 1px solid #2e2e2e;
+  border-radius: 12px;
+  background: #101010;
+  color: #f0f0f0;
+  font-family: var(--mono);
+  font-size: 26px;
+  letter-spacing: 0.28em;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+}
+.pair-pin-input:focus {
+  border-color: #4a4a4a;
+}
+.pair-sas {
+  padding: 18px 12px;
+  border: 1px solid #3a3a3a;
+  border-radius: 14px;
+  background: #141414;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 30px;
+  letter-spacing: 0.3em;
+  color: #f4f4f4;
+  text-shadow: 0 0 18px rgba(255, 255, 255, 0.18);
+}
+.pair-done {
+  width: 56px;
+  height: 56px;
+  margin: 6px auto 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid #3a3a3a;
+  border-radius: 50%;
+  background: #171717;
+  color: #e8e8e8;
+}
+.devices-advanced {
+  padding-top: 10px;
+  border-top: 1px solid #232323;
+}
+.devices-advanced-toggle {
+  width: 100%;
+  padding: 6px 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #9a9a9a;
+  font-size: 12.5px;
+}
+.devices-advanced-toggle:hover {
+  color: #dedede;
+}
+.devices-advanced-toggle svg {
+  transition: transform 0.15s;
+}
+.devices-advanced-toggle.is-open svg {
+  transform: rotate(180deg);
+}
+.devices-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 6px;
+}
+.devices-advanced-body .field {
+  gap: 6px;
+}
+
 .form-error {
   margin: 0;
   padding: 8px 10px;

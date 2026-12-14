@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Languages, Link2, NotebookPen, Pin, Plus } from 'lucide-react';
+import { Inbox, Languages, MonitorSmartphone, NotebookPen, Pin, Plus } from 'lucide-react';
 import { db, createNote, deleteNoteCascade, duplicateNote } from '../db';
 import { pluralize, useI18n, fill } from '../i18n';
 import { useLive } from '../lib/useLive';
@@ -9,21 +9,43 @@ import { NoteCard } from '../components/NoteCard';
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { LanguageDialog } from '../components/LanguageDialog';
-import { SyncDialog } from '../components/SyncDialog';
+import { ReceiveDialog } from '../components/ReceiveDialog';
 import { ShareDialog } from '../components/ShareDialog';
+import { DevicesDialog } from '../components/DevicesDialog';
+import { PairDialog } from '../components/PairDialog';
 import { toast } from '../lib/toast';
 
 type Filter = 'all' | 'note' | 'board';
 
-export function NotesPage() {
+interface NotesPageProps {
+  initialPairPin?: string;
+  onPairLinkClose?: () => void;
+}
+
+export function NotesPage({ initialPairPin, onPairLinkClose }: NotesPageProps) {
   const navigate = useNavigate();
   const { m } = useI18n();
   const [filter, setFilter] = useState<Filter>('all');
   const [creating, setCreating] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
-  const [syncOpen, setSyncOpen] = useState(false);
+  const [receiveOpen, setReceiveOpen] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [pairOpen, setPairOpen] = useState(Boolean(initialPairPin));
+  const [pairPin, setPairPin] = useState<string | null>(initialPairPin ?? null);
   const [deleting, setDeleting] = useState<NoteOrBoard | null>(null);
   const [sharing, setSharing] = useState<NoteOrBoard | null>(null);
+
+  useEffect(() => {
+    if (!initialPairPin) return;
+    setPairPin(initialPairPin);
+    setPairOpen(true);
+  }, [initialPairPin]);
+
+  const closePairing = () => {
+    setPairOpen(false);
+    setPairPin(null);
+    onPairLinkClose?.();
+  };
 
   const notes = useLive(() => db.notes.filter((n) => !n.deletedAt).toArray(), [], [] as NoteOrBoard[]);
   const windows = useLive(() => db.windows.filter((w) => !w.deletedAt).toArray(), [], []);
@@ -69,8 +91,11 @@ export function NotesPage() {
           <button className="icon-btn" title={m.language.button} aria-label={m.language.button} onClick={() => setLangOpen(true)}>
             <Languages size={19} strokeWidth={1.7} />
           </button>
-          <button className="icon-btn" title={m.notes.sync} aria-label={m.notes.sync} onClick={() => setSyncOpen(true)}>
-            <Link2 size={19} strokeWidth={1.7} />
+          <button className="icon-btn" title={m.devices.button} aria-label={m.devices.button} onClick={() => setDevicesOpen(true)}>
+            <MonitorSmartphone size={19} strokeWidth={1.7} />
+          </button>
+          <button className="icon-btn" title={m.notes.receive} aria-label={m.notes.receive} onClick={() => setReceiveOpen(true)}>
+            <Inbox size={19} strokeWidth={1.7} />
           </button>
           <button className="icon-btn icon-btn-accent" title={m.common.create} aria-label={m.common.create} onClick={() => setCreating(true)}>
             <Plus size={21} strokeWidth={1.8} />
@@ -185,8 +210,26 @@ export function NotesPage() {
       />
 
       <LanguageDialog open={langOpen} onClose={() => setLangOpen(false)} />
-      <SyncDialog open={syncOpen} onClose={() => setSyncOpen(false)} />
-      <ShareDialog open={Boolean(sharing)} note={sharing} onClose={() => setSharing(null)} />
+      <ReceiveDialog open={receiveOpen} onClose={() => setReceiveOpen(false)} />
+      <DevicesDialog
+        open={devicesOpen}
+        onClose={() => setDevicesOpen(false)}
+        onPair={() => {
+          setPairPin(null);
+          setPairOpen(true);
+        }}
+      />
+      <PairDialog open={pairOpen} initialPin={pairPin} onClose={closePairing} />
+      <ShareDialog
+        open={Boolean(sharing)}
+        note={sharing}
+        onClose={() => setSharing(null)}
+        onPair={() => {
+          setSharing(null);
+          setPairPin(null);
+          setPairOpen(true);
+        }}
+      />
     </div>
   );
 }

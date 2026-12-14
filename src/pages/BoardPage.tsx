@@ -41,24 +41,30 @@ interface Anchor extends Point {
   ny: number;
 }
 
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+}
+
 const DEFAULT_WIN_HEIGHT = 110;
+const PIN_SIZE = 30;
 
 /**
- * Point where the line from the window centre toward `towards` leaves the
- * window border, with the outward normal of the crossed side. The anchor can
- * slide along any side of the window, so a thread never has to leave from a
- * fixed midpoint.
+ * Point where the line from the centre toward `towards` leaves a box border,
+ * with the outward normal of the crossed side. The anchor can slide along any
+ * side, so a thread never has to leave from a fixed midpoint.
  */
-function edgeAnchor(win: Win, height: number, towards: Point): Anchor {
+function edgeAnchor(box: Box, height: number, towards: Point): Anchor {
   const h = Math.max(1, height);
-  const cx = win.x + win.width / 2;
-  const cy = win.y + h / 2;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + h / 2;
   const dx = towards.x - cx;
   const dy = towards.y - cy;
   if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) {
-    return { x: cx, y: win.y, nx: 0, ny: -1 };
+    return { x: cx, y: box.y, nx: 0, ny: -1 };
   }
-  const halfW = win.width / 2;
+  const halfW = box.width / 2;
   const halfH = h / 2;
   const tx = dx === 0 ? Infinity : halfW / Math.abs(dx);
   const ty = dy === 0 ? Infinity : halfH / Math.abs(dy);
@@ -66,6 +72,18 @@ function edgeAnchor(win: Win, height: number, towards: Point): Anchor {
     return { x: cx + Math.sign(dx) * halfW, y: cy + dy * tx, nx: Math.sign(dx), ny: 0 };
   }
   return { x: cx + dx * ty, y: cy + Math.sign(dy) * halfH, nx: 0, ny: Math.sign(dy) };
+}
+
+/** Connection anchor of a pin: starts at the pin centre, leaves like a window. */
+function pinAnchor(pin: Pin, towards: Point): Anchor {
+  const cx = pin.gx * GRID;
+  const cy = pin.gy * GRID;
+  const border = edgeAnchor(
+    { x: cx - PIN_SIZE / 2, y: cy - PIN_SIZE / 2, width: PIN_SIZE },
+    PIN_SIZE,
+    towards,
+  );
+  return { x: cx, y: cy, nx: border.nx, ny: border.ny };
 }
 
 function direction(from: Point, to: Point): Point {
@@ -506,9 +524,7 @@ export function BoardPage() {
     }
     const pin = pins.find((p) => p.id === endpoint.id);
     if (!pin) return null;
-    const point = { x: pin.gx * GRID, y: pin.gy * GRID };
-    const dir = direction(point, towards);
-    return { ...point, nx: dir.x, ny: dir.y };
+    return pinAnchor(pin, towards);
   };
 
   const beginConnectDrag = (from: Endpoint, clientX: number, clientY: number) => {
@@ -741,7 +757,7 @@ export function BoardPage() {
         return w ? edgeAnchor(w, heightOf(w), towards) : null;
       }
       const p = pinMap.get(endpoint.id);
-      return p ? { x: p.gx * GRID, y: p.gy * GRID, nx: 0, ny: 0 } : null;
+      return p ? pinAnchor(p, towards) : null;
     };
     return edges
       .map((edge) => {
@@ -751,16 +767,6 @@ export function BoardPage() {
         const a = anchorOf(edge.a, centerB);
         const b = anchorOf(edge.b, centerA);
         if (!a || !b) return null;
-        if (edge.a.kind === 'pin') {
-          const n = direction(a, b);
-          a.nx = n.x;
-          a.ny = n.y;
-        }
-        if (edge.b.kind === 'pin') {
-          const n = direction(b, a);
-          b.nx = n.x;
-          b.ny = n.y;
-        }
         return { edge, path: curvePath(a, b) };
       })
       .filter((x): x is { edge: Edge; path: string } => Boolean(x));

@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { App } from './App';
 import { initDevice } from './db';
 import { messages } from './i18n';
+import { presence } from './net/presence';
 import './styles.css';
 
 if (Capacitor.isNativePlatform()) {
@@ -21,6 +22,7 @@ if (Capacitor.isNativePlatform()) {
 }
 
 initDevice()
+  .then(() => presence.start())
   .catch((error) => console.error(messages().errors.initDevice, error))
   .finally(() => {
     const root = document.getElementById('root');

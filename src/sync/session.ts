@@ -1,4 +1,4 @@
-import { buildSnapshot, db, mergeSnapshot, missingImageIds, putImage } from '../db';
+import { db, mergeSnapshot, missingImageIds, putImage } from '../db';
 import type { ImageMeta, Snapshot } from '../types';
 import { fill, messages } from '../i18n';
 import type { PeerLink } from './link';
@@ -47,9 +47,7 @@ export class SyncSession {
   private link: PeerLink;
   private opts: SessionOptions;
   private incoming: { meta: ImageMeta; chunks: ArrayBuffer[]; received: number } | null = null;
-  private snapshotWaiter: Waiter<Snapshot> | null = null;
   private ackWaiter: Waiter<string[]> | null = null;
-  private imagesWaiter: Waiter<void> | null = null;
   private pushWaiter: Waiter<void> | null = null;
   private receivingPush = false;
   private remoteImages = 0;
@@ -100,7 +98,7 @@ export class SyncSession {
   }
 
   private async getSnapshot(): Promise<Snapshot> {
-    const snapshot = this.opts.snapshot ? await this.opts.snapshot() : await buildSnapshot();
+    const snapshot = await this.opts.snapshot?.();
     if (!snapshot) throw new Error(messages().errors.nothingToSend);
     return snapshot;
   }
@@ -110,9 +108,7 @@ export class SyncSession {
   }
 
   private fail(err: Error) {
-    this.snapshotWaiter?.reject(err);
     this.ackWaiter?.reject(err);
-    this.imagesWaiter?.reject(err);
     this.pushWaiter?.reject(err);
   }
 
@@ -138,23 +134,13 @@ export class SyncSession {
         this.markReady();
         break;
       }
-      case 'snapshot-request': {
-        this.opts.onStatus?.(messages().sync.requestingData);
-        const snapshot = await this.getSnapshot();
-        this.send({ type: 'snapshot', data: snapshot, pull: true });
-        break;
-      }
       case 'snapshot': {
         const snapshot = message.data as Snapshot;
-        if (message.pull) {
-          this.snapshotWaiter?.resolve(snapshot);
-        } else {
-          this.receivingPush = true;
-          const changed = await mergeSnapshot(snapshot);
-          this.opts.onRemoteChanged?.(changed);
-          const missing = await missingImageIds(snapshot.images.map((i) => i.id));
-          this.send({ type: 'snapshot-ack', missing });
-        }
+        this.receivingPush = true;
+        const changed = await mergeSnapshot(snapshot);
+        this.opts.onRemoteChanged?.(changed);
+        const missing = await missingImageIds(snapshot.images.map((i) => i.id));
+        this.send({ type: 'snapshot-ack', missing });
         break;
       }
       case 'snapshot-ack': {
@@ -169,7 +155,6 @@ export class SyncSession {
         break;
       }
       case 'images-done': {
-        this.imagesWaiter?.resolve();
         if (this.receivingPush) {
           this.receivingPush = false;
           this.opts.onRemoteImages?.(this.remoteImages);
@@ -266,40 +251,6 @@ export class SyncSession {
       entities: snapshot.notes.length + snapshot.windows.length + snapshot.pins.length + snapshot.edges.length,
       images: missing.length,
     };
-  }
-
-  async pull(): Promise<{ changed: number; images: number }> {
-    this.opts.onStatus?.(messages().sync.fetchingData);
-    await this.waitRemoteReady();
-    const response = waitFor<Snapshot>(
-      30_000,
-      messages().errors.deviceNoResponse,
-      (w) => (this.snapshotWaiter = w),
-      () => (this.snapshotWaiter = null),
-    );
-    this.send({ type: 'snapshot-request' });
-    const snapshot = await response;
-
-    this.opts.onStatus?.(messages().sync.merging);
-    const changed = await mergeSnapshot(snapshot);
-    this.opts.onRemoteChanged?.(changed);
-
-    const missing = await missingImageIds(snapshot.images.map((i) => i.id));
-    let images = 0;
-    if (missing.length > 0) {
-      this.opts.onStatus?.(fill(messages().sync.receivingImages, { count: missing.length }));
-      const done = waitFor<void>(
-        90_000,
-        messages().errors.imagesNotReceived,
-        (w) => (this.imagesWaiter = w),
-        () => (this.imagesWaiter = null),
-      );
-      this.send({ type: 'images-request', ids: missing });
-      await done;
-      images = missing.length;
-    }
-
-    return { changed, images };
   }
 
   dispose() {

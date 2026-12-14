@@ -67,11 +67,15 @@ export interface ImageRec extends ImageMeta {
   blob: Blob;
 }
 
-export interface Peer {
+export interface PairedDevice {
   id: ID;
   name: string;
-  addedAt: number;
-  lastSyncAt?: number;
+  roomId: string;
+  secret: string;
+  pairedAt: number;
+  lastSeenAt?: number;
+  lastShareAt?: number;
+  autoAccept?: boolean;
 }
 
 export interface KV {
