@@ -205,10 +205,11 @@ export function ShareDialog({ open, note, onClose, onPair }: ShareDialogProps) {
     setStage('sending');
     const result = await session.push();
     setStage('done');
+    const files = result.files ? ` · ${result.files} ${pluralize(result.files, 'file')}` : '';
     setStatus(
       fill(m.sync.sentSummary, {
         objects: `${result.entities} ${pluralize(result.entities, 'object')}`,
-        images: `${result.images} ${pluralize(result.images, 'image')}`,
+        images: `${result.images} ${pluralize(result.images, 'image')}${files}`,
       }),
     );
     toast(active.kind === 'board' ? m.share.boardSent : m.share.sent);

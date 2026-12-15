@@ -7,7 +7,8 @@ export type PluralKind =
   | 'edge'
   | 'record'
   | 'object'
-  | 'image';
+  | 'image'
+  | 'file';
 
 export interface PluralForms {
   one: string;

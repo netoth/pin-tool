@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Copy, ImagePlus, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Copy, ImagePlus, MoreHorizontal, Paperclip, Pencil, Trash2 } from 'lucide-react';
 import type { Block, Win } from '../types';
 import { firstWords } from '../lib/format';
 import { importImage } from '../lib/images';
+import { importFile } from '../lib/files';
 import { toast } from '../lib/toast';
 import { fill, useI18n } from '../i18n';
 import { BlockEditor, BlockView } from './Blocks';
@@ -44,15 +45,17 @@ export function BoardWindow({
   onToggleCollapse,
 }: BoardWindowProps) {
   const { m } = useI18n();
-  const fileRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [importing, setImporting] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
   const title = win.title.trim();
   const collapsedLabel = title || firstWords(win.blocks, 6) || m.window.defaultTitle;
-  const hasContent =
-    win.blocks.some((b) => b.type === 'image') || win.blocks.some((b) => b.type === 'text' && b.text.trim());
+  const hasContent = win.blocks.some((b) =>
+    b.type === 'image' || b.type === 'file' || (b.type === 'text' && b.text.trim()),
+  );
 
   useEffect(() => {
     if (!selected && menuOpen) setMenuOpen(false);
@@ -72,7 +75,25 @@ export function BoardWindow({
     }
     if (added.length) onPatch({ blocks: [...win.blocks, ...added] });
     setImporting(false);
-    if (fileRef.current) fileRef.current.value = '';
+    if (imageInputRef.current) imageInputRef.current.value = '';
+  };
+
+  const addFiles = async (files: FileList | null) => {
+    if (!files || !files.length) return;
+    setImporting(true);
+    const added: Block[] = [];
+    for (const file of Array.from(files)) {
+      try {
+        const meta = await importFile(file);
+        added.push({ id: newId(), type: 'file', fileId: meta.id, name: meta.name, mime: meta.mime, size: meta.size });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : fill(m.window.addFileError, { name: file.name });
+        toast(message || fill(m.window.addFileError, { name: file.name }), 'error');
+      }
+    }
+    if (added.length) onPatch({ blocks: [...win.blocks, ...added] });
+    setImporting(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   return (
@@ -218,8 +239,11 @@ export function BoardWindow({
             autoFocus
           />
           <div className="win-edit-tools">
-            <button className="btn btn-sm" onClick={() => fileRef.current?.click()} disabled={importing}>
+            <button className="btn btn-sm" onClick={() => imageInputRef.current?.click()} disabled={importing}>
               <ImagePlus size={14} /> {importing ? '…' : m.common.image}
+            </button>
+            <button className="btn btn-sm" onClick={() => fileInputRef.current?.click()} disabled={importing}>
+              <Paperclip size={14} /> {importing ? '…' : m.common.file}
             </button>
             <button className="btn btn-sm btn-primary" onClick={onDone}>
               {m.window.done}
@@ -228,7 +252,8 @@ export function BoardWindow({
         </div>
       )}
 
-      <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => addImages(e.target.files)} />
+      <input ref={imageInputRef} type="file" accept="image/*" multiple hidden onChange={(e) => addImages(e.target.files)} />
+      <input ref={fileInputRef} type="file" multiple hidden onChange={(e) => addFiles(e.target.files)} />
     </div>
   );
 }

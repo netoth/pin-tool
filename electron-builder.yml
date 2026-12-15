@@ -11,24 +11,24 @@ asar: true
 linux:
   syncDesktopName: true
   target:
-    - target: AppImage
-      arch:
-        - x64
     - target: deb
       arch:
         - x64
     - target: rpm
       arch:
         - x64
+    - target: pacman
+      arch:
+        - x64
   category: Utility
   icon: build/icon.png
   artifactName: pin-tool-linux-x64.${ext}
-appImage:
-  artifactName: pin-tool-linux-x64.AppImage
 deb:
   artifactName: pin-tool-linux-x64.deb
 rpm:
   artifactName: pin-tool-linux-x64.rpm
+pacman:
+  artifactName: pin-tool-linux-x64.pacman
 win:
   target:
     - target: nsis

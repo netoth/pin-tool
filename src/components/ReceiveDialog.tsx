@@ -137,7 +137,7 @@ export function ReceiveDialog({ open, onClose }: ReceiveDialogProps) {
           if (count > 0) toast(fill(m.sync.changesReceived, { count }));
         },
         onRemoteImages: (count) => {
-          if (count > 0) toast(fill(m.sync.imagesReceived, { images: `${count} ${pluralize(count, 'image')}` }));
+          if (count > 0) toast(fill(m.sync.imagesReceived, { images: `${count} ${pluralize(count, 'object')}` }));
         },
         onClosed: () => {
           if (closingRef.current) return;

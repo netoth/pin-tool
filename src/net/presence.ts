@@ -13,12 +13,14 @@ import {
   deviceId,
   deviceName,
   mergeSnapshot,
+  missingFileIds,
   missingImageIds,
   newId,
+  putFile,
   putImage,
 } from '../db';
 import { fill, messages } from '../i18n';
-import type { PairedDevice, Snapshot } from '../types';
+import type { FileMeta, PairedDevice, Snapshot } from '../types';
 import { toast } from '../lib/toast';
 import { netRoomConfig } from './config';
 
@@ -26,6 +28,7 @@ const PRESENCE_ACTION = 'pt-presence';
 const OFFER_ACTION = 'pt-share-offer';
 const REPLY_ACTION = 'pt-share-reply';
 const IMAGE_ACTION = 'pt-share-image';
+const FILE_ACTION = 'pt-share-file';
 
 const OFFER_TIMEOUT_MS = 2 * 60_000;
 const COMPLETE_TIMEOUT_MS = 90_000;
@@ -39,6 +42,7 @@ export interface IncomingShare {
   title: string;
   entities: number;
   images: number;
+  files: number;
   snapshot: Snapshot;
 }
 
@@ -58,6 +62,7 @@ export interface SendStatus {
 export interface SendResult {
   entities: number;
   images: number;
+  files: number;
 }
 
 interface PresenceMessage {
@@ -79,6 +84,7 @@ interface ReplyMessage {
   transfer: string;
   accepted?: boolean;
   missing?: string[];
+  missingFiles?: string[];
   imagesDone?: boolean;
   complete?: boolean;
 }
@@ -87,6 +93,12 @@ interface ImageMetaMessage {
   v: 1;
   transfer: string;
   imageId: string;
+}
+
+interface FileMetaMessage {
+  v: 1;
+  transfer: string;
+  fileId: string;
 }
 
 interface Waiter<T> {
@@ -102,8 +114,10 @@ interface OutgoingTransfer {
 interface IncomingTransfer {
   transfer: string;
   snapshot: Snapshot;
-  missing: Set<string>;
-  received: number;
+  missingImages: Set<string>;
+  missingFiles: Set<string>;
+  receivedImages: number;
+  receivedFiles: number;
   changed: number;
 }
 
@@ -157,6 +171,7 @@ class DeviceChannel {
   private offerAction: MessageAction<OfferMessage> | null = null;
   private replyAction: MessageAction<ReplyMessage> | null = null;
   private imageAction: MessageAction<Blob> | null = null;
+  private fileAction: MessageAction<Blob> | null = null;
   private unsubs: Array<() => void> = [];
   private peerId: string | null = null;
   private started = false;
@@ -198,6 +213,7 @@ class DeviceChannel {
       this.offerAction = room.makeAction<OfferMessage>(OFFER_ACTION);
       this.replyAction = room.makeAction<ReplyMessage>(REPLY_ACTION);
       this.imageAction = room.makeAction<Blob>(IMAGE_ACTION);
+      this.fileAction = room.makeAction<Blob>(FILE_ACTION);
 
       this.presenceAction.onMessage((data, context) => this.handlePresence(data, context.peerId));
       this.offerAction.onMessage((data, context) => {
@@ -208,6 +224,9 @@ class DeviceChannel {
       });
       this.imageAction.onMessage((data, context) => {
         if (context.peerId === this.peerId) void this.handleImage(data, context.metadata);
+      });
+      this.fileAction.onMessage((data, context) => {
+        if (context.peerId === this.peerId) void this.handleFile(data, context.metadata);
       });
 
       this.unsubs.push(
@@ -239,6 +258,7 @@ class DeviceChannel {
     this.offerAction = null;
     this.replyAction = null;
     this.imageAction = null;
+    this.fileAction = null;
     this.peerId = null;
     this.online = false;
   }
@@ -337,7 +357,8 @@ class DeviceChannel {
     const offer = this.offerAction;
     const reply = this.replyAction;
     const image = this.imageAction;
-    if (!offer || !reply || !image) throw new Error(messages().pair.networkError);
+    const fileAction = this.fileAction;
+    if (!offer || !reply || !image || !fileAction) throw new Error(messages().pair.networkError);
 
     const transfer = newId();
     const note = snapshot.notes[0];
@@ -367,21 +388,35 @@ class DeviceChannel {
       const accepted = await acceptedReply;
       if (!accepted.accepted) throw new Error(messages().share.peerDeclined);
 
-      const missing = accepted.missing ?? [];
-      let sent = 0;
-      for (const imageId of missing) {
+      const missingImages = accepted.missing ?? [];
+      const missingFiles = accepted.missingFiles ?? [];
+      let sentImages = 0;
+      for (const imageId of missingImages) {
         const rec = await db.images.get(imageId);
         const meta = snapshot.images.find((item) => item.id === imageId);
         if (!rec || !meta) continue;
-        onStatus?.({ phase: 'sending', sent, total: missing.length });
+        onStatus?.({ phase: 'sending', sent: sentImages, total: missingImages.length + missingFiles.length });
         await image.send(rec.blob, {
           target: this.peerId ?? undefined,
           metadata: { v: 1, transfer, imageId } satisfies ImageMetaMessage,
         });
-        sent += 1;
+        sentImages += 1;
       }
 
-      onStatus?.({ phase: 'finishing', sent, total: missing.length });
+      let sentFiles = 0;
+      for (const fileId of missingFiles) {
+        const rec = await db.files.get(fileId);
+        const meta = (snapshot.files ?? []).find((item) => item.id === fileId);
+        if (!rec || !meta) continue;
+        onStatus?.({ phase: 'sending', sent: sentImages + sentFiles, total: missingImages.length + missingFiles.length });
+        await fileAction.send(rec.blob, {
+          target: this.peerId ?? undefined,
+          metadata: { v: 1, transfer, fileId } satisfies FileMetaMessage,
+        });
+        sentFiles += 1;
+      }
+
+      onStatus?.({ phase: 'finishing', sent: sentImages + sentFiles, total: missingImages.length + missingFiles.length });
       const done = waitForReply<ReplyMessage>(
         (waiter) => {
           if (this.outgoing?.transfer === transfer) this.outgoing.waiter = waiter;
@@ -393,7 +428,7 @@ class DeviceChannel {
       await done;
 
       await db.pairedDevices.update(this.id, { lastShareAt: Date.now() }).catch(() => undefined);
-      return { entities: countEntities(snapshot), images: sent };
+      return { entities: countEntities(snapshot), images: sentImages, files: sentFiles };
     } finally {
       if (this.outgoing?.transfer === transfer) this.outgoing = null;
     }
@@ -421,7 +456,8 @@ class DeviceChannel {
       kind: note.kind,
       title: note.title,
       entities: countEntities(data.snapshot),
-      images: data.snapshot.images.length,
+      images: (data.snapshot.images ?? []).length,
+      files: (data.snapshot.files ?? []).length,
       snapshot: data.snapshot,
     };
 
@@ -469,15 +505,21 @@ class DeviceChannel {
     if (!reply) return;
     try {
       const changed = await mergeSnapshot(share.snapshot);
-      const missing = await missingImageIds(share.snapshot.images.map((item) => item.id));
+      const missingImages = await missingImageIds(share.snapshot.images.map((item) => item.id));
+      const missingFiles = await missingFileIds((share.snapshot.files ?? []).map((item) => item.id));
       this.incoming = {
         transfer: share.transfer,
         snapshot: share.snapshot,
-        missing: new Set(missing),
-        received: 0,
+        missingImages: new Set(missingImages),
+        missingFiles: new Set(missingFiles),
+        receivedImages: 0,
+        receivedFiles: 0,
         changed,
       };
-      await reply.send({ v: 1, transfer: share.transfer, accepted: true, missing }, { target: this.peerId ?? undefined });
+      await reply.send(
+        { v: 1, transfer: share.transfer, accepted: true, missing: missingImages, missingFiles },
+        { target: this.peerId ?? undefined },
+      );
       this.events.changed();
     } catch (error) {
       await reply
@@ -492,16 +534,34 @@ class DeviceChannel {
     if (!incoming || !blob) return;
     const meta = metadata as ImageMetaMessage | undefined;
     if (!meta || meta.v !== 1 || meta.transfer !== incoming.transfer || typeof meta.imageId !== 'string') return;
-    if (!incoming.missing.has(meta.imageId)) return;
+    if (!incoming.missingImages.has(meta.imageId)) return;
     const imageMeta = incoming.snapshot.images.find((item) => item.id === meta.imageId);
     if (!imageMeta) return;
     try {
       await putImage(blob, imageMeta, meta.imageId);
-      incoming.missing.delete(meta.imageId);
-      incoming.received += 1;
+      incoming.missingImages.delete(meta.imageId);
+      incoming.receivedImages += 1;
       this.events.changed();
     } catch (error) {
       console.warn('[pin-tool] image save failed', error);
+    }
+  }
+
+  private async handleFile(blob: Blob, metadata: unknown): Promise<void> {
+    const incoming = this.incoming;
+    if (!incoming || !blob) return;
+    const meta = metadata as FileMetaMessage | undefined;
+    if (!meta || meta.v !== 1 || meta.transfer !== incoming.transfer || typeof meta.fileId !== 'string') return;
+    if (!incoming.missingFiles.has(meta.fileId)) return;
+    const fileMeta = (incoming.snapshot.files ?? []).find((item) => item.id === meta.fileId);
+    if (!fileMeta) return;
+    try {
+      await putFile(blob, fileMeta, meta.fileId);
+      incoming.missingFiles.delete(meta.fileId);
+      incoming.receivedFiles += 1;
+      this.events.changed();
+    } catch (error) {
+      console.warn('[pin-tool] file save failed', error);
     }
   }
 
@@ -521,16 +581,16 @@ class DeviceChannel {
 
   private async completeIncoming(incoming: IncomingTransfer): Promise<void> {
     if (this.incoming?.transfer !== incoming.transfer) return;
-    // The completion notice may arrive while the last image is still being
-    // written to IndexedDB. Keep accepting images until all expected blobs
-    // have landed, then confirm.
+    // The completion notice may arrive while the last blob is still being
+    // written to IndexedDB. Keep accepting until all expected blobs have
+    // landed, then confirm.
     const started = Date.now();
-    while (incoming.missing.size > 0 && Date.now() - started < 8_000) {
+    while ((incoming.missingImages.size > 0 || incoming.missingFiles.size > 0) && Date.now() - started < 8_000) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     if (this.incoming?.transfer !== incoming.transfer) return;
     this.incoming = null;
-    const images = incoming.received;
+    const assets = incoming.receivedImages + incoming.receivedFiles;
     this.replyAction
       ?.send({ v: 1, transfer: incoming.transfer, complete: true }, { target: this.peerId ?? undefined })
       .catch(() => undefined);
@@ -543,10 +603,11 @@ class DeviceChannel {
       kind: note?.kind ?? 'note',
       title: note?.title ?? '',
       entities: countEntities(incoming.snapshot),
-      images: incoming.snapshot.images.length,
+      images: (incoming.snapshot.images ?? []).length,
+      files: (incoming.snapshot.files ?? []).length,
       snapshot: incoming.snapshot,
     };
-    this.events.received(share, incoming.changed, images);
+    this.events.received(share, incoming.changed, assets);
     this.events.changed();
   }
 

@@ -3,6 +3,8 @@ import type {
   Board,
   Edge,
   Endpoint,
+  FileMeta,
+  FileRec,
   ID,
   ImageMeta,
   ImageRec,
@@ -27,6 +29,8 @@ class PinDB extends Dexie {
   edges!: Table<Edge, string>;
   images!: Table<ImageRec, string>;
   imageMeta!: Table<ImageMeta, string>;
+  files!: Table<FileRec, string>;
+  fileMeta!: Table<FileMeta, string>;
   meta!: Table<KV, string>;
   pairedDevices!: Table<PairedDevice, string>;
 
@@ -52,6 +56,12 @@ class PinDB extends Dexie {
     // for databases created by early builds of the pairing update.
     this.version(3).stores({
       peers: null,
+    });
+    // File attachments (separate from photos).
+    this.version(4).stores({
+      peers: null,
+      files: 'id',
+      fileMeta: 'id',
     });
   }
 }
@@ -154,9 +164,11 @@ export function patchMeta(meta: Meta): Pick<Meta, 'updatedAt' | 'updatedBy' | 'r
 }
 
 export function cloneBlocks(blocks: Note['blocks']): Note['blocks'] {
-  return blocks.map((b) =>
-    b.type === 'text' ? { id: newId(), type: 'text', text: b.text } : { id: newId(), type: 'image', imageId: b.imageId },
-  );
+  return blocks.map((b) => {
+    if (b.type === 'text') return { id: newId(), type: 'text', text: b.text };
+    if (b.type === 'image') return { id: newId(), type: 'image', imageId: b.imageId };
+    return { id: newId(), type: 'file', fileId: b.fileId, name: b.name, mime: b.mime, size: b.size };
+  });
 }
 
 export function endpointKey(e: Endpoint): string {
@@ -460,9 +472,11 @@ export async function buildSnapshotForNote(noteId: ID): Promise<Snapshot | null>
   }
 
   const imageIds = new Set<string>();
-  const collect = (blocks: { type: string; imageId?: string }[]) => {
+  const fileIds = new Set<string>();
+  const collect = (blocks: { type: string; imageId?: string; fileId?: string }[]) => {
     for (const block of blocks) {
       if (block.type === 'image' && block.imageId) imageIds.add(block.imageId);
+      if (block.type === 'file' && block.fileId) fileIds.add(block.fileId);
     }
   };
   if (note.kind === 'note') collect(note.blocks);
@@ -474,7 +488,13 @@ export async function buildSnapshotForNote(noteId: ID): Promise<Snapshot | null>
     if (meta) images.push(meta);
   }
 
-  return { v: 1, notes: [note], windows, pins, edges, images };
+  const files: FileMeta[] = [];
+  for (const fileId of fileIds) {
+    const meta = await db.fileMeta.get(fileId);
+    if (meta) files.push(meta);
+  }
+
+  return { v: 1, notes: [note], windows, pins, edges, images, files };
 }
 
 function isNewer(remote: Meta, local: Meta | undefined): boolean {
@@ -497,14 +517,20 @@ async function mergeTable<T extends Meta>(table: Table<T, string>, incoming: T[]
 
 export async function mergeSnapshot(snapshot: Snapshot): Promise<number> {
   let changed = 0;
-  await db.transaction('rw', db.notes, db.windows, db.pins, db.edges, db.imageMeta, async () => {
+  await db.transaction('rw', [db.notes, db.windows, db.pins, db.edges, db.imageMeta, db.fileMeta], async () => {
     changed += await mergeTable(db.notes, snapshot.notes);
     changed += await mergeTable(db.windows, snapshot.windows);
     changed += await mergeTable(db.pins, snapshot.pins);
     changed += await mergeTable(db.edges, snapshot.edges);
-    for (const meta of snapshot.images) {
+    for (const meta of snapshot.images ?? []) {
       if (!(await db.imageMeta.get(meta.id))) {
         await db.imageMeta.put(meta);
+        changed++;
+      }
+    }
+    for (const meta of snapshot.files ?? []) {
+      if (!(await db.fileMeta.get(meta.id))) {
+        await db.fileMeta.put(meta);
         changed++;
       }
     }
@@ -520,10 +546,25 @@ export async function missingImageIds(ids: string[]): Promise<string[]> {
   return missing;
 }
 
+export async function missingFileIds(ids: string[]): Promise<string[]> {
+  const missing: string[] = [];
+  for (const id of ids) {
+    if (!(await db.files.get(id))) missing.push(id);
+  }
+  return missing;
+}
+
 export async function putImage(blob: Blob, meta: Omit<ImageMeta, 'id'>, id: string): Promise<void> {
   await db.transaction('rw', db.images, db.imageMeta, async () => {
     await db.images.put({ ...meta, id, blob });
     await db.imageMeta.put({ ...meta, id });
+  });
+}
+
+export async function putFile(blob: Blob, meta: Omit<FileMeta, 'id'>, id: string): Promise<void> {
+  await db.transaction('rw', db.files, db.fileMeta, async () => {
+    await db.files.put({ ...meta, id, blob });
+    await db.fileMeta.put({ ...meta, id });
   });
 }
 

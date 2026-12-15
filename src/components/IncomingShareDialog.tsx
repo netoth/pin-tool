@@ -43,8 +43,15 @@ export function IncomingShareDialog() {
           </div>
         </div>
         <p className="step-note">{fill(m.share.incomingFrom, { name })}</p>
-        {pending.images > 0 && (
-          <p className="muted small">{fill(m.share.incomingImages, { count: pending.images })}</p>
+        {(pending.images > 0 || pending.files > 0) && (
+          <p className="muted small">
+            {[
+              pending.images > 0 ? fill(m.share.incomingImages, { count: pending.images }) : null,
+              pending.files > 0 ? fill(m.share.incomingFiles, { count: pending.files }) : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
         )}
       </div>
     </Modal>

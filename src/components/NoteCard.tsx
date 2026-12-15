@@ -32,6 +32,7 @@ export function NoteCard({ note, windows, pins, edges, onOpen, onEdit, onDuplica
   const title = note.title.trim();
   const snippet = firstWords(noteBlocks, 14);
   const img = firstImage(noteBlocks);
+  const files = noteBlocks.filter((b) => b.type === 'file').length;
   const label = title || snippet || m.common.untitled;
 
   return (
@@ -69,7 +70,10 @@ export function NoteCard({ note, windows, pins, edges, onOpen, onEdit, onDuplica
               {pins.filter((p) => !p.deletedAt).length} {pluralize(pins.filter((p) => !p.deletedAt).length, 'pin')}
             </span>
           ) : (
-            <span>{formatWhen(note.updatedAt)}</span>
+            <span>
+              {formatWhen(note.updatedAt)}
+              {files ? ` · ${files} ${m.common.file.toLowerCase()}` : ''}
+            </span>
           )}
         </div>
       </div>

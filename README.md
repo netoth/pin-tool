@@ -4,7 +4,7 @@ Local-first notes and pin boards. No accounts, cloud, or subscriptions: everythi
 
 The app works as a PWA in the browser, as an offline Android app built with Capacitor, and as a desktop app for Linux and Windows built with Electron.
 
-[**Download APK**](https://github.com/netoth/pin-tool/releases/latest/download/pin-tool.apk) · [Linux AppImage](https://github.com/netoth/pin-tool/releases/latest/download/pin-tool-linux-x64.AppImage) · [Linux .deb](https://github.com/netoth/pin-tool/releases/latest/download/pin-tool-linux-x64.deb) · [Linux .rpm](https://github.com/netoth/pin-tool/releases/latest/download/pin-tool-linux-x64.rpm) · [Windows installer](https://github.com/netoth/pin-tool/releases/latest/download/pin-tool-setup-x64.exe) · [All releases](https://github.com/netoth/pin-tool/releases)
+[**Download APK**](https://github.com/netoth/pin-tool/releases/latest/download/pin-tool.apk) · [Linux .deb](https://github.com/netoth/pin-tool/releases/latest/download/pin-tool-linux-x64.deb) · [Linux .rpm](https://github.com/netoth/pin-tool/releases/latest/download/pin-tool-linux-x64.rpm) · [Linux Arch (pacman)](https://github.com/netoth/pin-tool/releases/latest/download/pin-tool-linux-x64.pacman) · [Windows installer](https://github.com/netoth/pin-tool/releases/latest/download/pin-tool-setup-x64.exe) · [All releases](https://github.com/netoth/pin-tool/releases)
 
 ## Screenshots
 
@@ -49,9 +49,9 @@ Desktop builds are x64 only. Notes and boards are stored locally in the app's ow
 
 ### Linux
 
-- **AppImage:** download `pin-tool-linux-x64.AppImage`, make it executable (`chmod +x`) and run it. AppImage needs FUSE; if it is unavailable, run `./pin-tool-linux-x64.AppImage --appimage-extract-and-run`.
 - **Debian/Ubuntu:** `sudo apt install ./pin-tool-linux-x64.deb`.
 - **Fedora/RHEL:** `sudo dnf install ./pin-tool-linux-x64.rpm`, or `sudo rpm -i pin-tool-linux-x64.rpm`.
+- **Arch/CachyOS/Manjaro:** `sudo pacman -U ./pin-tool-linux-x64.pacman`.
 
 ### Windows
 
@@ -93,7 +93,7 @@ npm run android:apk
 # Electron desktop app (development)
 npm run desktop:dev
 
-# Linux AppImage + deb + rpm
+# Linux deb + rpm + pacman
 npm run dist:linux
 
 # Windows NSIS installer (requires Wine on Linux)

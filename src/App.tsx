@@ -4,6 +4,7 @@ import { NoteEditorPage } from './pages/NoteEditorPage';
 import { BoardPage } from './pages/BoardPage';
 import { Toaster } from './lib/toast';
 import { IncomingShareDialog } from './components/IncomingShareDialog';
+import { UpdateBanner } from './components/UpdateBanner';
 import { normalizePin } from './net/pairing';
 
 function PairRoute() {
@@ -17,6 +18,7 @@ function PairRoute() {
 export function App() {
   return (
     <HashRouter>
+      <UpdateBanner />
       <Routes>
         <Route path="/" element={<NotesPage />} />
         <Route path="/note/:id" element={<NoteEditorPage />} />

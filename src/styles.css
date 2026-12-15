@@ -259,21 +259,96 @@ button {
   text-align: center;
 }
 
+/* ----------------------------------------------------------- update banner */
+
+.update-banner {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
+  background: #d9481f;
+  color: #fff7f2;
+  border-bottom: 2px solid #ffb08f;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+body.has-update-banner .topbar {
+  top: var(--update-banner-h, 64px);
+}
+.update-banner-inner {
+  max-width: 1200px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.update-banner-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.18);
+  flex: 0 0 auto;
+}
+.update-banner-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+}
+.update-banner-title {
+  font-size: 14px;
+  line-height: 1.25;
+  font-weight: 700;
+  color: #fff;
+}
+.update-banner-note {
+  font-size: 12px;
+  line-height: 1.35;
+  color: rgba(255, 247, 242, 0.92);
+}
+.update-banner-action.btn {
+  background: #fff7f2;
+  color: #8f2308;
+  border-color: #fff7f2;
+  font-weight: 700;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.update-banner-action.btn:hover {
+  background: #ffffff;
+  color: #7a1d06;
+}
+@media (max-width: 700px) {
+  .update-banner-inner {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .update-banner-action.btn {
+    width: 100%;
+    justify-content: center;
+    margin-left: 0;
+  }
+}
+
 /* ---------------------------------------------------------------- topbar */
 
 .topbar {
   position: sticky;
   top: 0;
   z-index: 20;
-  height: 56px;
+  min-height: 56px;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 16px;
+  padding: env(safe-area-inset-top, 0px) 16px 0;
   background: var(--topbar-bg);
   border-bottom: 1px solid var(--border);
   backdrop-filter: blur(14px);
+  box-sizing: border-box;
 }
 
 .brand {
@@ -975,6 +1050,67 @@ h2 {
   flex-wrap: wrap;
   padding-top: 4px;
 }
+.block-file {
+  position: relative;
+}
+.block-file-main {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 42px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+.block-file-main:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+.block-file-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-3);
+  color: var(--text-soft);
+  flex: 0 0 auto;
+}
+.block-file-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+}
+.block-file-name {
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.block-file-size {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+.block-file-download {
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+.block-remove-file {
+  top: 10px;
+  right: 10px;
+}
+
 
 /* ---------------------------------------------------------------- board */
 
@@ -1827,8 +1963,8 @@ h2 {
 
 @media (max-width: 640px) {
   .topbar {
-    height: 52px;
-    padding: 0 10px;
+    min-height: 52px;
+    padding: env(safe-area-inset-top, 0px) 10px 0;
   }
   .content {
     padding: 20px 14px 100px;

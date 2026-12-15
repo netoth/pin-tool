@@ -11,7 +11,8 @@ export interface Meta {
 
 export type Block =
   | { id: ID; type: 'text'; text: string }
-  | { id: ID; type: 'image'; imageId: ID };
+  | { id: ID; type: 'image'; imageId: ID }
+  | { id: ID; type: 'file'; fileId: ID; name: string; mime: string; size: number };
 
 export interface Note extends Meta {
   kind: 'note';
@@ -67,6 +68,17 @@ export interface ImageRec extends ImageMeta {
   blob: Blob;
 }
 
+export interface FileMeta {
+  id: ID;
+  name: string;
+  mime: string;
+  size: number;
+}
+
+export interface FileRec extends FileMeta {
+  blob: Blob;
+}
+
 export interface PairedDevice {
   id: ID;
   name: string;
@@ -90,4 +102,5 @@ export interface Snapshot {
   pins: Pin[];
   edges: Edge[];
   images: ImageMeta[];
+  files?: FileMeta[];
 }

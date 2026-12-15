@@ -1,5 +1,5 @@
-import { db, mergeSnapshot, missingImageIds, putImage } from '../db';
-import type { ImageMeta, Snapshot } from '../types';
+import { db, mergeSnapshot, missingFileIds, missingImageIds, putFile, putImage } from '../db';
+import type { FileMeta, ImageMeta, Snapshot } from '../types';
 import { fill, messages } from '../i18n';
 import type { PeerLink } from './link';
 
@@ -46,11 +46,13 @@ function waitFor<T>(
 export class SyncSession {
   private link: PeerLink;
   private opts: SessionOptions;
-  private incoming: { meta: ImageMeta; chunks: ArrayBuffer[]; received: number } | null = null;
-  private ackWaiter: Waiter<string[]> | null = null;
+  private incomingImage: { meta: ImageMeta; chunks: ArrayBuffer[]; received: number } | null = null;
+  private incomingFile: { meta: FileMeta; chunks: ArrayBuffer[]; received: number } | null = null;
+  private ackWaiter: Waiter<{ images: string[]; files: string[] }> | null = null;
   private pushWaiter: Waiter<void> | null = null;
   private receivingPush = false;
   private remoteImages = 0;
+  private remoteFiles = 0;
   private remoteReady = false;
   private readyWaiter: (() => void) | null = null;
 
@@ -139,12 +141,16 @@ export class SyncSession {
         this.receivingPush = true;
         const changed = await mergeSnapshot(snapshot);
         this.opts.onRemoteChanged?.(changed);
-        const missing = await missingImageIds(snapshot.images.map((i) => i.id));
-        this.send({ type: 'snapshot-ack', missing });
+        const missingImages = await missingImageIds((snapshot.images ?? []).map((i) => i.id));
+        const missingFiles = await missingFileIds((snapshot.files ?? []).map((f) => f.id));
+        this.send({ type: 'snapshot-ack', missing: missingImages, missingFiles });
         break;
       }
       case 'snapshot-ack': {
-        this.ackWaiter?.resolve((message.missing as string[]) ?? []);
+        this.ackWaiter?.resolve({
+          images: (message.missing as string[]) ?? [],
+          files: (message.missingFiles as string[]) ?? [],
+        });
         break;
       }
       case 'images-request': {
@@ -157,8 +163,9 @@ export class SyncSession {
       case 'images-done': {
         if (this.receivingPush) {
           this.receivingPush = false;
-          this.opts.onRemoteImages?.(this.remoteImages);
+          this.opts.onRemoteImages?.(this.remoteImages + this.remoteFiles);
           this.remoteImages = 0;
+          this.remoteFiles = 0;
           this.send({ type: 'push-complete' });
         }
         break;
@@ -168,11 +175,19 @@ export class SyncSession {
         break;
       }
       case 'image-start': {
-        this.incoming = { meta: message.meta as ImageMeta, chunks: [], received: 0 };
+        this.incomingImage = { meta: message.meta as ImageMeta, chunks: [], received: 0 };
         break;
       }
       case 'image-end': {
         await this.finishImage(String(message.id));
+        break;
+      }
+      case 'file-start': {
+        this.incomingFile = { meta: message.meta as FileMeta, chunks: [], received: 0 };
+        break;
+      }
+      case 'file-end': {
+        await this.finishFile(String(message.id));
         break;
       }
       default:
@@ -181,14 +196,20 @@ export class SyncSession {
   }
 
   private onChunk(data: ArrayBuffer) {
-    if (!this.incoming) return;
-    this.incoming.chunks.push(data);
-    this.incoming.received += data.byteLength;
+    if (this.incomingImage) {
+      this.incomingImage.chunks.push(data);
+      this.incomingImage.received += data.byteLength;
+      return;
+    }
+    if (this.incomingFile) {
+      this.incomingFile.chunks.push(data);
+      this.incomingFile.received += data.byteLength;
+    }
   }
 
   private async finishImage(id: string) {
-    const incoming = this.incoming;
-    this.incoming = null;
+    const incoming = this.incomingImage;
+    this.incomingImage = null;
     if (!incoming || incoming.meta.id !== id) return;
     const blob = new Blob(incoming.chunks, { type: incoming.meta.mime });
     await putImage(
@@ -203,6 +224,24 @@ export class SyncSession {
     );
     this.remoteImages++;
     this.opts.onStatus?.(fill(messages().sync.imageReceivedKb, { kb: Math.round(incoming.received / 1024) }));
+  }
+
+  private async finishFile(id: string) {
+    const incoming = this.incomingFile;
+    this.incomingFile = null;
+    if (!incoming || incoming.meta.id !== id) return;
+    const blob = new Blob(incoming.chunks, { type: incoming.meta.mime || 'application/octet-stream' });
+    await putFile(
+      blob,
+      {
+        name: incoming.meta.name,
+        mime: incoming.meta.mime,
+        size: incoming.meta.size,
+      },
+      incoming.meta.id,
+    );
+    this.remoteFiles++;
+    this.opts.onStatus?.(fill(messages().sync.fileReceived, { name: incoming.meta.name || messages().common.file }));
   }
 
   private async sendImages(ids: string[]) {
@@ -220,12 +259,27 @@ export class SyncSession {
     }
   }
 
-  async push(): Promise<{ entities: number; images: number }> {
+  private async sendFiles(ids: string[]) {
+    for (const id of ids) {
+      const rec = await db.files.get(id);
+      const meta = await db.fileMeta.get(id);
+      if (!rec || !meta) continue;
+      this.send({ type: 'file-start', meta });
+      const buffer = await rec.blob.arrayBuffer();
+      const chunk = 48 * 1024;
+      for (let offset = 0; offset < buffer.byteLength; offset += chunk) {
+        await this.link.sendBinary(buffer.slice(offset, Math.min(offset + chunk, buffer.byteLength)));
+      }
+      this.send({ type: 'file-end', id });
+    }
+  }
+
+  async push(): Promise<{ entities: number; images: number; files: number }> {
     const snapshot = await this.getSnapshot();
     this.opts.onStatus?.(messages().sync.sendingData);
     await this.waitRemoteReady();
 
-    const ack = waitFor<string[]>(
+    const ack = waitFor<{ images: string[]; files: string[] }>(
       30_000,
       messages().errors.deviceNoResponse,
       (w) => (this.ackWaiter = w),
@@ -234,9 +288,13 @@ export class SyncSession {
     this.send({ type: 'snapshot', data: snapshot });
     const missing = await ack;
 
-    if (missing.length > 0) {
-      this.opts.onStatus?.(fill(messages().sync.sendingImages, { count: missing.length }));
-      await this.sendImages(missing);
+    if (missing.images.length > 0) {
+      this.opts.onStatus?.(fill(messages().sync.sendingImages, { count: missing.images.length }));
+      await this.sendImages(missing.images);
+    }
+    if (missing.files.length > 0) {
+      this.opts.onStatus?.(fill(messages().sync.sendingFiles, { count: missing.files.length }));
+      await this.sendFiles(missing.files);
     }
     this.send({ type: 'images-done' });
 
@@ -249,7 +307,8 @@ export class SyncSession {
 
     return {
       entities: snapshot.notes.length + snapshot.windows.length + snapshot.pins.length + snapshot.edges.length,
-      images: missing.length,
+      images: missing.images.length,
+      files: missing.files.length,
     };
   }
 

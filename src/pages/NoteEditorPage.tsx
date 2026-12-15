@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ImagePlus, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, ImagePlus, Paperclip, Plus, Trash2 } from 'lucide-react';
 import type { Block, Note } from '../types';
 import { db, deleteNoteCascade, newId, updateNote } from '../db';
 import { BlockEditor } from '../components/Blocks';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { importImage } from '../lib/images';
+import { importFile } from '../lib/files';
 import { debounce } from '../lib/format';
 import { fill, messages, useI18n } from '../i18n';
 import { toast } from '../lib/toast';
@@ -24,7 +25,8 @@ export function NoteEditorPage() {
   const titleRef = useRef(title);
   const blocksRef = useRef(blocks);
   const loadedRef = useRef(false);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   titleRef.current = title;
   blocksRef.current = blocks;
 
@@ -94,7 +96,25 @@ export function NoteEditorPage() {
     }
     if (added.length) changeBlocks([...blocksRef.current, ...added]);
     setImporting(false);
-    if (fileRef.current) fileRef.current.value = '';
+    if (imageInputRef.current) imageInputRef.current.value = '';
+  };
+
+  const addFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setImporting(true);
+    const added: Block[] = [];
+    for (const file of Array.from(files)) {
+      try {
+        const meta = await importFile(file);
+        added.push({ id: newId(), type: 'file', fileId: meta.id, name: meta.name, mime: meta.mime, size: meta.size });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : fill(messages().editor.addFileError, { name: file.name });
+        toast(message || fill(messages().editor.addFileError, { name: file.name }), 'error');
+      }
+    }
+    if (added.length) changeBlocks([...blocksRef.current, ...added]);
+    setImporting(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const remove = async () => {
@@ -118,8 +138,11 @@ export function NoteEditorPage() {
           {saving === 'saving' ? m.editor.saving : m.editor.saved}
         </div>
         <div className="topbar-actions">
-          <button className="icon-btn" title={m.common.addImage} aria-label={m.common.addImage} onClick={() => fileRef.current?.click()}>
+          <button className="icon-btn" title={m.common.addImage} aria-label={m.common.addImage} onClick={() => imageInputRef.current?.click()}>
             <ImagePlus size={19} />
+          </button>
+          <button className="icon-btn" title={m.common.addFile} aria-label={m.common.addFile} onClick={() => fileInputRef.current?.click()}>
+            <Paperclip size={18} />
           </button>
           <button className="icon-btn is-danger" title={m.common.delete} aria-label={m.common.delete} onClick={() => setConfirmDelete(true)}>
             <Trash2 size={18} />
@@ -142,19 +165,29 @@ export function NoteEditorPage() {
           <button className="btn" onClick={addText}>
             <Plus size={15} /> {m.editor.addText}
           </button>
-          <button className="btn" onClick={() => fileRef.current?.click()} disabled={importing}>
+          <button className="btn" onClick={() => imageInputRef.current?.click()} disabled={importing}>
             <ImagePlus size={15} /> {importing ? m.editor.processing : m.editor.image}
+          </button>
+          <button className="btn" onClick={() => fileInputRef.current?.click()} disabled={importing}>
+            <Paperclip size={15} /> {importing ? m.editor.processing : m.editor.file}
           </button>
         </div>
       </div>
 
       <input
-        ref={fileRef}
+        ref={imageInputRef}
         type="file"
         accept="image/*"
         multiple
         hidden
         onChange={(e) => addImages(e.target.files)}
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => addFiles(e.target.files)}
       />
 
       <ConfirmDialog

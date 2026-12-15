@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef } from 'react';
-import { X } from 'lucide-react';
+import { Download, FileText, X } from 'lucide-react';
 import type { Block } from '../types';
 import { useImageUrl } from '../lib/images';
+import { downloadFile, formatFileSize } from '../lib/files';
 import { useI18n } from '../i18n';
+import { toast } from '../lib/toast';
 
 function ImageBlock({ imageId, onRemove }: { imageId: string; onRemove?: () => void }) {
   const { m } = useI18n();
@@ -12,6 +14,44 @@ function ImageBlock({ imageId, onRemove }: { imageId: string; onRemove?: () => v
       {url ? <img src={url} alt="" draggable={false} /> : <div className="block-image-placeholder" />}
       {onRemove && (
         <button className="block-remove" onClick={onRemove} aria-label={m.common.removeImage} title={m.common.removeImage}>
+          <X size={14} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function FileBlock({
+  fileId,
+  name,
+  size,
+  onRemove,
+}: {
+  fileId: string;
+  name: string;
+  size: number;
+  onRemove?: () => void;
+}) {
+  const { m } = useI18n();
+  return (
+    <div className="block-file">
+      <button
+        className="block-file-main"
+        onClick={() => void downloadFile(fileId, name).catch(() => toast(m.errors.fileMissing, 'error'))}
+        title={m.common.download}
+        aria-label={`${m.common.download}: ${name}`}
+      >
+        <span className="block-file-icon">
+          <FileText size={18} />
+        </span>
+        <span className="block-file-meta">
+          <span className="block-file-name">{name || m.common.file}</span>
+          <span className="block-file-size">{formatFileSize(size)}</span>
+        </span>
+        <Download size={15} className="block-file-download" />
+      </button>
+      {onRemove && (
+        <button className="block-remove block-remove-file" onClick={onRemove} aria-label={m.common.removeFile} title={m.common.removeFile}>
           <X size={14} />
         </button>
       )}
@@ -97,9 +137,16 @@ export function BlockEditor({
             </div>
           );
         }
+        if (block.type === 'image') {
+          return (
+            <div className="block" key={block.id}>
+              <ImageBlock imageId={block.imageId} onRemove={() => remove(block.id)} />
+            </div>
+          );
+        }
         return (
           <div className="block" key={block.id}>
-            <ImageBlock imageId={block.imageId} onRemove={() => remove(block.id)} />
+            <FileBlock fileId={block.fileId} name={block.name} size={block.size} onRemove={() => remove(block.id)} />
           </div>
         );
       })}
@@ -111,17 +158,17 @@ export function BlockEditor({
 export function BlockView({ blocks }: { blocks: Block[] }) {
   return (
     <div className="blocks blocks-view">
-      {blocks.map((block) =>
-        block.type === 'text' ? (
-          block.text.trim() ? (
+      {blocks.map((block) => {
+        if (block.type === 'text') {
+          return block.text.trim() ? (
             <p className="block-text" key={block.id}>
               {block.text}
             </p>
-          ) : null
-        ) : (
-          <ImageBlock key={block.id} imageId={block.imageId} />
-        ),
-      )}
+          ) : null;
+        }
+        if (block.type === 'image') return <ImageBlock key={block.id} imageId={block.imageId} />;
+        return <FileBlock key={block.id} fileId={block.fileId} name={block.name} size={block.size} />;
+      })}
     </div>
   );
 }
