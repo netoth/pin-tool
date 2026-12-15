@@ -1,14 +1,19 @@
 {
   "name": "pin-tool",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc && vite build",
     "build:android": "tsc && CAPACITOR_BUILD=1 vite build",
     "android:apk": "bash scripts/build-android.sh",
-    "preview": "vite preview --host 0.0.0.0"
+    "preview": "vite preview --host 0.0.0.0",
+    "desktop:dev": "npm run desktop:build && electron .",
+    "desktop:build": "tsc && cross-env DESKTOP_BUILD=1 vite build",
+    "dist:linux": "npm run desktop:build && electron-builder --linux AppImage deb rpm --x64 --publish never",
+    "dist:win": "npm run desktop:build && electron-builder --win nsis --x64 --publish never",
+    "dist:dir": "npm run desktop:build && electron-builder --dir --x64 --publish never"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",
@@ -31,8 +36,23 @@
     "@types/react": "^19.0.2",
     "@types/react-dom": "^19.0.2",
     "@vitejs/plugin-react": "^4.3.4",
+    "cross-env": "^10.1.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
     "vite-plugin-pwa": "^0.21.1"
+  },
+  "main": "electron/main.cjs",
+  "desktopName": "pin-tool",
+  "description": "Local-first notes and pin boards",
+  "author": {
+    "name": "netoth",
+    "email": "netothhh@gmail.com"
+  },
+  "homepage": "https://netoth.github.io/pin-tool/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/netoth/pin-tool.git"
   }
 }

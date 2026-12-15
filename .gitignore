@@ -8,3 +8,4 @@ node_modules/
 android/keystore.properties
 .DS_Store
 dist/
+release/

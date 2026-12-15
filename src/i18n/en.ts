@@ -16,6 +16,17 @@ export const enMessages: Messages = {
     englishHint: 'English interface',
     button: 'Language',
   },
+  theme: {
+    title: 'Theme',
+    subtitle: 'Interface appearance',
+    button: 'Theme',
+    system: 'System',
+    systemHint: 'Follow the device appearance ({theme})',
+    dark: 'Dark',
+    darkHint: 'The current dark interface',
+    light: 'Light',
+    lightHint: 'Light interface for bright rooms',
+  },
   common: {
     cancel: 'Cancel',
     close: 'Close',

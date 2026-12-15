@@ -5,6 +5,7 @@ import { initDevice } from './db';
 import { messages } from './i18n';
 import { presence } from './net/presence';
 import './styles.css';
+import './lib/theme';
 
 if (Capacitor.isNativePlatform()) {
   // The Android app is updated together with its bundled assets, so the PWA

@@ -15,6 +15,17 @@ export const ruMessages = {
     englishHint: 'Английский интерфейс',
     button: 'Язык',
   },
+  theme: {
+    title: 'Тема',
+    subtitle: 'Оформление интерфейса',
+    button: 'Тема',
+    system: 'Системная',
+    systemHint: 'Как на устройстве ({theme})',
+    dark: 'Тёмная',
+    darkHint: 'Текущее тёмное оформление',
+    light: 'Светлая',
+    lightHint: 'Светлое оформление для ярких помещений',
+  },
   common: {
     cancel: 'Отмена',
     close: 'Закрыть',

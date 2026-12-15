@@ -27,7 +27,7 @@ export function LanguageDialog({ open, onClose }: LanguageDialogProps) {
 
   return (
     <Modal open={open} title={m.language.title} onClose={onClose}>
-      <p className="muted small language-subtitle">{m.language.subtitle}</p>
+      <p className="muted small dialog-subtitle">{m.language.subtitle}</p>
       <div className="create-options">
         {options.map((option) => (
           <button

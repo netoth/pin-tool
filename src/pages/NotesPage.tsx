@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Inbox, Languages, MonitorSmartphone, NotebookPen, Pin, Plus } from 'lucide-react';
+import { Inbox, Languages, MonitorSmartphone, NotebookPen, Pin, Plus, SunMoon } from 'lucide-react';
 import { db, createNote, deleteNoteCascade, duplicateNote } from '../db';
 import { pluralize, useI18n, fill } from '../i18n';
 import { useLive } from '../lib/useLive';
@@ -9,6 +9,7 @@ import { NoteCard } from '../components/NoteCard';
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { LanguageDialog } from '../components/LanguageDialog';
+import { ThemeDialog } from '../components/ThemeDialog';
 import { ReceiveDialog } from '../components/ReceiveDialog';
 import { ShareDialog } from '../components/ShareDialog';
 import { DevicesDialog } from '../components/DevicesDialog';
@@ -28,6 +29,7 @@ export function NotesPage({ initialPairPin, onPairLinkClose }: NotesPageProps) {
   const [filter, setFilter] = useState<Filter>('all');
   const [creating, setCreating] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [pairOpen, setPairOpen] = useState(Boolean(initialPairPin));
@@ -90,6 +92,9 @@ export function NotesPage({ initialPairPin, onPairLinkClose }: NotesPageProps) {
         <div className="topbar-actions">
           <button className="icon-btn" title={m.language.button} aria-label={m.language.button} onClick={() => setLangOpen(true)}>
             <Languages size={19} strokeWidth={1.7} />
+          </button>
+          <button className="icon-btn" title={m.theme.button} aria-label={m.theme.button} onClick={() => setThemeOpen(true)}>
+            <SunMoon size={19} strokeWidth={1.7} />
           </button>
           <button className="icon-btn" title={m.devices.button} aria-label={m.devices.button} onClick={() => setDevicesOpen(true)}>
             <MonitorSmartphone size={19} strokeWidth={1.7} />
@@ -210,6 +215,7 @@ export function NotesPage({ initialPairPin, onPairLinkClose }: NotesPageProps) {
       />
 
       <LanguageDialog open={langOpen} onClose={() => setLangOpen(false)} />
+      <ThemeDialog open={themeOpen} onClose={() => setThemeOpen(false)} />
       <ReceiveDialog open={receiveOpen} onClose={() => setReceiveOpen(false)} />
       <DevicesDialog
         open={devicesOpen}

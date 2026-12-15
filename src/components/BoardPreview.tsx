@@ -46,7 +46,7 @@ export function BoardPreview({ windows, pins, edges }: { windows: Win[]; pins: P
       <svg viewBox={`${minX} ${minY} ${vw} ${vh}`} preserveAspectRatio="xMidYMid meet">
         <defs>
           <pattern id="mini-grid" width="24" height="24" patternUnits="userSpaceOnUse">
-            <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#242424" strokeWidth="1" />
+            <path d="M 24 0 L 0 0 0 24" fill="none" stroke="var(--grid-minor)" strokeWidth="1" />
           </pattern>
         </defs>
         <rect x={minX} y={minY} width={vw} height={vh} fill="url(#mini-grid)" />
@@ -54,7 +54,7 @@ export function BoardPreview({ windows, pins, edges }: { windows: Win[]; pins: P
           const a = pos(e.a.kind, e.a.id);
           const b = pos(e.b.kind, e.b.id);
           if (!a || !b) return null;
-          return <line key={e.id} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#4a4a4a" strokeWidth="2" />;
+          return <line key={e.id} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="var(--edge)" strokeWidth="2" />;
         })}
         {liveWins.map((w) => (
           <rect
@@ -64,13 +64,13 @@ export function BoardPreview({ windows, pins, edges }: { windows: Win[]; pins: P
             width={w.width}
             height={Math.max(28, Math.min(140, w.blocks.length * 28))}
             rx="8"
-            fill="#171717"
-            stroke="#3a3a3a"
+            fill="var(--win-bg)"
+            stroke="var(--win-border)"
             strokeWidth="2"
           />
         ))}
         {livePins.map((p) => (
-          <circle key={p.id} cx={p.gx * 24} cy={p.gy * 24} r="5" fill="#d4d4d4" />
+          <circle key={p.id} cx={p.gx * 24} cy={p.gy * 24} r="5" fill="var(--pin)" />
         ))}
       </svg>
     </div>

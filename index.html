@@ -4,6 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0" />
     <meta name="theme-color" content="#0d0d0d" />
+    <script>
+      try {
+        var pref = localStorage.getItem('pt:theme') || 'dark';
+        var light = pref === 'light' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: light)').matches);
+        var theme = light ? 'light' : 'dark';
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', theme === 'light' ? '#f6f5f2' : '#0d0d0d');
+      } catch (e) {}
+    </script>
     <meta name="description" content="pin tool — notes and pin boards" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <title>pin tool</title>
