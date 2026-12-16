@@ -45,3 +45,4 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: pin tool
+  differentialPackage: false
