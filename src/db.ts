@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type {
+  Block,
   Board,
   Edge,
   Endpoint,
@@ -206,6 +207,62 @@ export async function createNote(kind: 'note' | 'board'): Promise<NoteOrBoard> {
   return board;
 }
 
+/** A title makes a note meaningful even when its text block is still blank. */
+export function isNoteEmpty(title: string, blocks: Block[]): boolean {
+  if (title.trim()) return false;
+  return blocks.every((block) => (block.type === 'text' ? !block.text.trim() : false));
+}
+
+/** A board is empty until it has a title or at least one object on it. */
+export function isBoardEmpty(title: string, windows: Win[], pins: Pin[]): boolean {
+  if (title.trim()) return false;
+  return !windows.some((w) => !w.deletedAt) && !pins.some((p) => !p.deletedAt);
+}
+
+/** Soft-deletes everything belonging to a note. Must run inside a transaction
+ *  that includes notes, windows, pins and edges. */
+async function markNoteDeletedTx(note: NoteOrBoard, now: number): Promise<void> {
+  await db.notes.put({ ...note, deletedAt: now, ...patchMeta(note) });
+  const windows = await db.windows.where('boardId').equals(note.id).toArray();
+  for (const w of windows) {
+    if (!w.deletedAt) await db.windows.put({ ...w, deletedAt: now, ...patchMeta(w) });
+  }
+  const pins = await db.pins.where('boardId').equals(note.id).toArray();
+  for (const p of pins) {
+    if (!p.deletedAt) await db.pins.put({ ...p, deletedAt: now, ...patchMeta(p) });
+  }
+  const edges = await db.edges.where('boardId').equals(note.id).toArray();
+  for (const e of edges) {
+    if (!e.deletedAt) await db.edges.put({ ...e, deletedAt: now, ...patchMeta(e) });
+  }
+}
+
+/** Removes notes/boards that were created but never given a title or content.
+ *  Called once on startup to clean up drafts left by a closed app. */
+export async function pruneEmptyNotes(): Promise<void> {
+  const live = await db.notes.filter((n) => !n.deletedAt).toArray();
+  if (!live.length) return;
+  const [windows, pins] = await Promise.all([
+    db.windows.filter((w) => !w.deletedAt).toArray(),
+    db.pins.filter((p) => !p.deletedAt).toArray(),
+  ]);
+  await db.transaction('rw', db.notes, db.windows, db.pins, db.edges, async () => {
+    for (const note of live) {
+      const current = await db.notes.get(note.id);
+      if (!current || current.deletedAt) continue;
+      const empty =
+        current.kind === 'note'
+          ? isNoteEmpty(current.title, current.blocks)
+          : isBoardEmpty(
+              current.title,
+              windows.filter((w) => w.boardId === current.id),
+              pins.filter((p) => p.boardId === current.id),
+            );
+      if (empty) await markNoteDeletedTx(current, Date.now());
+    }
+  });
+}
+
 export async function updateNote(
   id: ID,
   patch: Partial<Pick<Note, 'title' | 'blocks'>> & { title?: string },
@@ -226,24 +283,10 @@ export async function updateBoardTitle(id: ID, title: string): Promise<void> {
 }
 
 export async function deleteNoteCascade(id: ID): Promise<void> {
-  const now = Date.now();
   await db.transaction('rw', db.notes, db.windows, db.pins, db.edges, async () => {
     const note = await db.notes.get(id);
     if (!note || note.deletedAt) return;
-    await db.notes.put({ ...note, deletedAt: now, ...patchMeta(note) });
-
-    const windows = await db.windows.where('boardId').equals(id).toArray();
-    for (const w of windows) {
-      if (!w.deletedAt) await db.windows.put({ ...w, deletedAt: now, ...patchMeta(w) });
-    }
-    const pins = await db.pins.where('boardId').equals(id).toArray();
-    for (const p of pins) {
-      if (!p.deletedAt) await db.pins.put({ ...p, deletedAt: now, ...patchMeta(p) });
-    }
-    const edges = await db.edges.where('boardId').equals(id).toArray();
-    for (const e of edges) {
-      if (!e.deletedAt) await db.edges.put({ ...e, deletedAt: now, ...patchMeta(e) });
-    }
+    await markNoteDeletedTx(note, Date.now());
   });
 }
 

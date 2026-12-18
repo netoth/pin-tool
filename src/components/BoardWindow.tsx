@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Copy, ImagePlus, MoreHorizontal, Paperclip, Pencil, Trash2 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, ImagePlus, Paperclip } from 'lucide-react';
 import type { Block, Win } from '../types';
 import { firstWords } from '../lib/format';
 import { importImage } from '../lib/images';
@@ -19,10 +19,8 @@ interface BoardWindowProps {
   onDotDown: (e: React.PointerEvent, win: Win) => void;
   onTouch: () => void;
   onSelect: () => void;
-  onEdit: () => void;
   onDone: () => void;
-  onDuplicate: () => void;
-  onDelete: () => void;
+  onImageClick: (imageId: string) => void;
   onPatch: (patch: Partial<Pick<Win, 'title' | 'blocks' | 'collapsed'>>) => void;
   onToggleCollapse: () => void;
 }
@@ -37,29 +35,21 @@ export function BoardWindow({
   onDotDown,
   onTouch,
   onSelect,
-  onEdit,
   onDone,
-  onDuplicate,
-  onDelete,
+  onImageClick,
   onPatch,
   onToggleCollapse,
 }: BoardWindowProps) {
   const { m } = useI18n();
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
   const [importing, setImporting] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
 
   const title = win.title.trim();
   const collapsedLabel = title || firstWords(win.blocks, 6) || m.window.defaultTitle;
   const hasContent = win.blocks.some((b) =>
     b.type === 'image' || b.type === 'file' || (b.type === 'text' && b.text.trim()),
   );
-
-  useEffect(() => {
-    if (!selected && menuOpen) setMenuOpen(false);
-  }, [selected, menuOpen]);
 
   const addImages = async (files: FileList | null) => {
     if (!files || !files.length) return;
@@ -104,15 +94,9 @@ export function BoardWindow({
       style={{ left: win.x, top: win.y, width: win.width }}
       data-node={`w:${win.id}`}
       onPointerDown={(e) => e.stopPropagation()}
-      onPointerDownCapture={(e) => {
+      onPointerDownCapture={() => {
         onRaise();
         if (highlighted) onTouch();
-        if (menuOpen) {
-          const target = e.target as Element | null;
-          const insideMenu = menuRef.current?.contains(e.target as Node);
-          const onTrigger = target?.closest?.('.win-menu-trigger');
-          if (!insideMenu && !onTrigger) setMenuOpen(false);
-        }
       }}
     >
       <div
@@ -124,35 +108,19 @@ export function BoardWindow({
         }}
       >
         {selected && (
-          <>
-            <button
-              className="win-collapse"
-              title={win.collapsed ? m.window.expand : m.window.collapse}
-              aria-label={win.collapsed ? m.window.expand : m.window.collapse}
-              onPointerDown={(e) => e.stopPropagation()}
-              onDoubleClick={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleCollapse();
-              }}
-            >
-              {win.collapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
-            </button>
-            <button
-              className="win-menu-trigger"
-              title={m.window.menu}
-              aria-label={m.window.menu}
-              aria-expanded={menuOpen}
-              onPointerDown={(e) => e.stopPropagation()}
-              onDoubleClick={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                setMenuOpen((v) => !v);
-              }}
-            >
-              <MoreHorizontal size={14} />
-            </button>
-          </>
+          <button
+            className="win-collapse"
+            title={win.collapsed ? m.window.expand : m.window.collapse}
+            aria-label={win.collapsed ? m.window.expand : m.window.collapse}
+            onPointerDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleCollapse();
+            }}
+          >
+            {win.collapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+          </button>
         )}
         {win.collapsed && <span className="win-collapsed-label">{collapsedLabel}</span>}
       </div>
@@ -169,47 +137,6 @@ export function BoardWindow({
         <span />
       </button>
 
-      {selected && menuOpen && (
-        <div className="win-menu" ref={menuRef} onPointerDown={(e) => e.stopPropagation()}>
-          <button
-            className="icon-btn"
-            title={m.common.edit}
-            aria-label={m.common.edit}
-            onClick={(e) => {
-              e.stopPropagation();
-              setMenuOpen(false);
-              onEdit();
-            }}
-          >
-            <Pencil size={17} strokeWidth={1.7} />
-          </button>
-          <button
-            className="icon-btn"
-            title={m.common.duplicate}
-            aria-label={m.common.duplicate}
-            onClick={(e) => {
-              e.stopPropagation();
-              setMenuOpen(false);
-              onDuplicate();
-            }}
-          >
-            <Copy size={17} strokeWidth={1.7} />
-          </button>
-          <button
-            className="icon-btn is-danger"
-            title={m.common.delete}
-            aria-label={m.common.delete}
-            onClick={(e) => {
-              e.stopPropagation();
-              setMenuOpen(false);
-              onDelete();
-            }}
-          >
-            <Trash2 size={17} strokeWidth={1.7} />
-          </button>
-        </div>
-      )}
-
       {!win.collapsed && !editing && (
         <div
           className="win-body"
@@ -219,7 +146,11 @@ export function BoardWindow({
           }}
         >
           {title && <h3 className="win-title">{title}</h3>}
-          {hasContent ? <BlockView blocks={win.blocks} /> : <p className="muted small">{m.window.empty}</p>}
+          {hasContent ? (
+            <BlockView blocks={win.blocks} onImageClick={onImageClick} />
+          ) : (
+            <p className="muted small">{m.window.empty}</p>
+          )}
         </div>
       )}
 

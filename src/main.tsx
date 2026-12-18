@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { Capacitor } from '@capacitor/core';
 import { App } from './App';
-import { initDevice } from './db';
+import { initDevice, pruneEmptyNotes } from './db';
 import { messages } from './i18n';
 import { presence } from './net/presence';
 import './styles.css';
@@ -23,6 +23,7 @@ if (Capacitor.isNativePlatform()) {
 }
 
 initDevice()
+  .then(() => pruneEmptyNotes())
   .then(() => presence.start())
   .catch((error) => console.error(messages().errors.initDevice, error))
   .finally(() => {

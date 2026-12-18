@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, MoreHorizontal, Plus, Scissors, Share2, Pin as PinIcon, Trash2 } from 'lucide-react';
+import { ArrowLeft, Copy, MoreHorizontal, Pencil, Plus, Scissors, Share2, Pin as PinIcon, Trash2 } from 'lucide-react';
 import type { Board, Edge, Endpoint, Pin, Win } from '../types';
 import {
   DEFAULT_WINDOW_WIDTH,
@@ -13,6 +13,7 @@ import {
   deletePinCascade,
   deleteWindowCascade,
   duplicateWindow,
+  isBoardEmpty,
   savePinPosition,
   saveWindowPosition,
   toggleEdge,
@@ -20,6 +21,7 @@ import {
   updateWindowContent,
 } from '../db';
 import { BoardWindow } from '../components/BoardWindow';
+import { ImageLightbox } from '../components/Blocks';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ShareDialog } from '../components/ShareDialog';
 import { IconButton } from '../components/IconButton';
@@ -49,11 +51,13 @@ interface Box {
 
 const DEFAULT_WIN_HEIGHT = 110;
 const PIN_SIZE = 30;
+/** Keep a thread's start point away from a small zone around each corner. */
+const ANCHOR_CORNER_MARGIN = 12;
 
 /**
  * Point where the line from the centre toward `towards` leaves a box border,
  * with the outward normal of the crossed side. The anchor can slide along any
- * side, so a thread never has to leave from a fixed midpoint.
+ * side, but never into the small zone around a corner.
  */
 function edgeAnchor(box: Box, height: number, towards: Point): Anchor {
   const h = Math.max(1, height);
@@ -68,10 +72,14 @@ function edgeAnchor(box: Box, height: number, towards: Point): Anchor {
   const halfH = h / 2;
   const tx = dx === 0 ? Infinity : halfW / Math.abs(dx);
   const ty = dy === 0 ? Infinity : halfH / Math.abs(dy);
+  const marginX = Math.min(ANCHOR_CORNER_MARGIN, halfW * 0.45);
+  const marginY = Math.min(ANCHOR_CORNER_MARGIN, halfH * 0.45);
   if (tx <= ty) {
-    return { x: cx + Math.sign(dx) * halfW, y: cy + dy * tx, nx: Math.sign(dx), ny: 0 };
+    const y = cy + clamp(dy * tx, -halfH + marginY, halfH - marginY);
+    return { x: cx + Math.sign(dx) * halfW, y, nx: Math.sign(dx), ny: 0 };
   }
-  return { x: cx + dx * ty, y: cy + Math.sign(dy) * halfH, nx: 0, ny: Math.sign(dy) };
+  const x = cx + clamp(dx * ty, -halfW + marginX, halfW - marginX);
+  return { x, y: cy + Math.sign(dy) * halfH, nx: 0, ny: Math.sign(dy) };
 }
 
 /** Connection anchor of a pin: starts at the pin centre, leaves like a window. */
@@ -109,7 +117,16 @@ interface ConnectState {
 }
 
 type Gesture =
-  | { mode: 'pan'; pointerId: number; startX: number; startY: number; panX: number; panY: number; moved: boolean }
+  | {
+      mode: 'pan';
+      pointerId: number;
+      startX: number;
+      startY: number;
+      panX: number;
+      panY: number;
+      moved: boolean;
+      panning: boolean;
+    }
   | { mode: 'pinch'; startDist: number; startScale: number; worldMid: { x: number; y: number }; ids: [number, number] }
   | null;
 
@@ -120,6 +137,11 @@ export function BoardPage() {
   const viewportRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const boardMenuRef = useRef<HTMLDivElement>(null);
+  const winListRef = useRef<HTMLDivElement>(null);
+  const dragGhostRef = useRef<HTMLDivElement>(null);
+  const [dragWinId, setDragWinId] = useState<string | null>(null);
+  const [dragOverWinId, setDragOverWinId] = useState<string | null>(null);
+  const [dragGhost, setDragGhost] = useState<{ id: string; label: string; top: number; left: number; width: number; height: number } | null>(null);
 
   const [board, setBoard] = useState<Board | null>(null);
   const [title, setTitle] = useState('');
@@ -133,6 +155,7 @@ export function BoardPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [confirmWin, setConfirmWin] = useState<Win | null>(null);
+  const [lightboxImageId, setLightboxImageId] = useState<string | null>(null);
   const [confirmBoard, setConfirmBoard] = useState(false);
   const [boardMenuOpen, setBoardMenuOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -154,11 +177,13 @@ export function BoardPage() {
   );
 
   const winsRef = useRef(wins);
+  const pinsRef = useRef(pins);
   const panRef = useRef(pan);
   const scaleRef = useRef(scale);
   const toolRef = useRef(tool);
   const titleRef = useRef(title);
   winsRef.current = wins;
+  pinsRef.current = pins;
   panRef.current = pan;
   scaleRef.current = scale;
   toolRef.current = tool;
@@ -170,6 +195,8 @@ export function BoardPage() {
   const bootRef = useRef(false);
 
   const saveTitle = useRef(debounce((boardId: string, value: string) => {
+    // A titleless board with no objects is a draft; it is removed on leave.
+    if (isBoardEmpty(value, winsRef.current, pinsRef.current)) return;
     updateBoardTitle(boardId, value).catch(() => toast(messages().board.saveTitleError, 'error'));
   }, 400));
 
@@ -331,6 +358,10 @@ export function BoardPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (lightboxImageId) {
+          setLightboxImageId(null);
+          return;
+        }
         setTool('select');
         setSelected(null);
         setEditing(null);
@@ -339,12 +370,18 @@ export function BoardPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [lightboxImageId]);
 
   useEffect(() => {
     return () => {
       saveTitle.current.cancel();
-      if (board) updateBoardTitle(board.id, titleRef.current).catch(() => undefined);
+      if (board) {
+        if (isBoardEmpty(titleRef.current, winsRef.current, pinsRef.current)) {
+          deleteNoteCascade(board.id).catch(() => undefined);
+        } else {
+          updateBoardTitle(board.id, titleRef.current).catch(() => undefined);
+        }
+      }
       for (const [winId, { win }] of pendingSaves.current) {
         updateWindowContent(winId, { title: win.title, blocks: win.blocks, collapsed: win.collapsed }).catch(() => undefined);
       }
@@ -381,13 +418,132 @@ export function BoardPage() {
     scheduleWindowSave(winId, next);
   };
 
+  const moveWinInList = (dragId: string, targetId: string, after: boolean) => {
+    if (dragId === targetId) return;
+    setWins((prev) => {
+      const from = prev.findIndex((w) => w.id === dragId);
+      const target = prev.findIndex((w) => w.id === targetId);
+      if (from < 0 || target < 0) return prev;
+      const next = [...prev];
+      const [item] = next.splice(from, 1);
+      let insertAt = next.findIndex((w) => w.id === targetId);
+      if (insertAt < 0) return prev;
+      if (after) insertAt += 1;
+      if (insertAt === from) return prev;
+      next.splice(insertAt, 0, item);
+
+      // FLIP animation for smoother reorder.
+      requestAnimationFrame(() => {
+        const list = winListRef.current;
+        if (!list) return;
+        const items = Array.from(list.querySelectorAll<HTMLElement>('[data-win-item]'));
+        for (const el of items) {
+          const idAttr = el.dataset.winItem;
+          if (!idAttr || idAttr === dragId) continue;
+          const prevTop = (el as any).__ptTop as number | undefined;
+          const nextTop = el.getBoundingClientRect().top;
+          (el as any).__ptTop = nextTop;
+          if (prevTop === undefined) continue;
+          const dy = prevTop - nextTop;
+          if (Math.abs(dy) < 1) continue;
+          el.getAnimations().forEach((a) => a.cancel());
+          el.animate(
+            [{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }],
+            { duration: 180, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+          );
+        }
+      });
+      return next;
+    });
+  };
+
+  const startWinListDrag = (e: React.PointerEvent, winId: string) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const list = winListRef.current;
+    const row = (e.currentTarget as HTMLElement).closest('[data-win-item]') as HTMLElement | null;
+    if (!list || !row) return;
+    const listRect = list.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    const offsetY = e.clientY - rowRect.top;
+    const startScroll = list.scrollTop;
+    const label = winsRef.current.find((w) => w.id === winId)?.title.trim() || m.window.defaultTitle;
+
+    // Store initial tops for FLIP.
+    for (const el of Array.from(list.querySelectorAll<HTMLElement>('[data-win-item]'))) {
+      (el as any).__ptTop = el.getBoundingClientRect().top;
+    }
+
+    setDragWinId(winId);
+    setDragOverWinId(winId);
+    setDragGhost({
+      id: winId,
+      label,
+      top: rowRect.top - listRect.top + startScroll,
+      left: 0,
+      width: rowRect.width,
+      height: rowRect.height,
+    });
+
+    let lastTarget: string | null = null;
+    let lastAfter = false;
+    const onMove = (ev: PointerEvent) => {
+      const lr = list.getBoundingClientRect();
+      const y = ev.clientY - lr.top + list.scrollTop - offsetY;
+      const maxY = Math.max(0, list.scrollHeight - rowRect.height);
+      const clamped = Math.max(0, Math.min(maxY, y));
+      if (dragGhostRef.current) {
+        dragGhostRef.current.style.transform = `translateY(${clamped}px)`;
+      }
+
+      const items = Array.from(list.querySelectorAll<HTMLElement>('[data-win-item]'));
+      let targetId: string | null = null;
+      let after = false;
+      for (const item of items) {
+        const idAttr = item.dataset.winItem;
+        if (!idAttr || idAttr === winId) continue;
+        const rect = item.getBoundingClientRect();
+        const mid = rect.top + rect.height / 2;
+        if (ev.clientY < mid) {
+          targetId = idAttr;
+          after = false;
+          break;
+        }
+        targetId = idAttr;
+        after = true;
+      }
+      if (!targetId || (targetId === lastTarget && after === lastAfter)) return;
+      lastTarget = targetId;
+      lastAfter = after;
+      setDragOverWinId(targetId);
+      moveWinInList(winId, targetId, after);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      setDragWinId(null);
+      setDragOverWinId(null);
+      setDragGhost(null);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp, { once: true });
+    window.addEventListener('pointercancel', onUp, { once: true });
+  };
+
   /* ---------------------------- pointer pan / zoom --------------------------- */
 
-  const onCanvasPointerDown = (e: React.PointerEvent) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
+  const beginCanvasGesture = (e: React.PointerEvent, panning: boolean) => {
     const el = viewportRef.current;
     if (!el) return;
-    el.setPointerCapture(e.pointerId);
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      /* the pointer may already be gone */
+    }
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (pointers.current.size === 1) {
@@ -399,6 +555,7 @@ export function BoardPage() {
         panX: panRef.current.x,
         panY: panRef.current.y,
         moved: false,
+        panning,
       };
     } else if (pointers.current.size === 2) {
       const pts = [...pointers.current.values()];
@@ -415,6 +572,23 @@ export function BoardPage() {
     }
   };
 
+  // Right button moves the board even if the press starts over a window or a
+  // pin. Capturing before those objects receive the event keeps them untouched.
+  const onCanvasPointerDownCapture = (e: React.PointerEvent) => {
+    if (e.pointerType !== 'mouse' || e.button !== 2) return;
+    if (pointers.current.size > 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    beginCanvasGesture(e, true);
+  };
+
+  const onCanvasPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // Left button pans only from empty canvas: interactive objects stop the
+    // event before it gets here. Right button is handled above in capture.
+    beginCanvasGesture(e, true);
+  };
+
   const onCanvasPointerMove = (e: React.PointerEvent) => {
     if (!pointers.current.has(e.pointerId)) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -425,7 +599,7 @@ export function BoardPage() {
       const dx = e.clientX - g.startX;
       const dy = e.clientY - g.startY;
       if (Math.abs(dx) + Math.abs(dy) > 4) g.moved = true;
-      setPan({ x: g.panX + dx, y: g.panY + dy });
+      if (g.panning) setPan({ x: g.panX + dx, y: g.panY + dy });
       return;
     }
 
@@ -450,7 +624,7 @@ export function BoardPage() {
     if (!g) return;
 
     if (g.mode === 'pan' && g.pointerId === e.pointerId) {
-      if (!g.moved) {
+      if (!g.moved && !g.panning) {
         if (toolRef.current === 'pin') {
           const world = toWorld(e.clientX, e.clientY);
           const gx = Math.round(world.x / GRID);
@@ -481,6 +655,7 @@ export function BoardPage() {
           panX: panRef.current.x,
           panY: panRef.current.y,
           moved: true,
+          panning: true,
         };
       } else if (pointers.current.size === 0) {
         gestureRef.current = null;
@@ -604,13 +779,16 @@ export function BoardPage() {
     e.stopPropagation();
     if (toolRef.current === 'scissors') return;
 
-    // Mouse: left button draws a line, right button moves the pin.
+    // Mouse: left button draws a line, Shift+left moves the pin.
+    // Right button is reserved for moving the board (handled in capture phase).
     if (e.pointerType === 'mouse') {
-      if (e.button === 2) {
-        e.preventDefault();
-        beginPinDrag(pin, e.clientX, e.clientY);
-      } else if (e.button === 0) {
-        beginConnectDrag({ kind: 'pin', id: pin.id }, e.clientX, e.clientY);
+      if (e.button === 0) {
+        if (e.shiftKey) {
+          e.preventDefault();
+          beginPinDrag(pin, e.clientX, e.clientY);
+        } else {
+          beginConnectDrag({ kind: 'pin', id: pin.id }, e.clientX, e.clientY);
+        }
       }
       return;
     }
@@ -802,6 +980,8 @@ export function BoardPage() {
     return <div className="page page-loading">{m.board.loading}</div>;
   }
 
+  const selectedWin = wins.find((w) => w.id === selected) ?? null;
+
   return (
     <div className={`board-page tool-${tool}`}>
       <header className="topbar board-topbar">
@@ -872,10 +1052,12 @@ export function BoardPage() {
           className="board-viewport"
           ref={viewportRef}
           style={gridStyle}
+          onPointerDownCapture={onCanvasPointerDownCapture}
           onPointerDown={onCanvasPointerDown}
           onPointerMove={onCanvasPointerMove}
           onPointerUp={onCanvasPointerUp}
           onPointerCancel={onCanvasPointerUp}
+          onContextMenu={(e) => e.preventDefault()}
         >
           <div
             className="world"
@@ -929,14 +1111,8 @@ export function BoardPage() {
                     setSelected(win.id);
                     setEditing(null);
                   }}
-                  onEdit={() => {
-                    setSelected(win.id);
-                    setEditing(win.id);
-                    if (win.collapsed) patchWin(win.id, { collapsed: false });
-                  }}
                   onDone={() => setEditing(null)}
-                  onDuplicate={() => duplicateWin(win)}
-                  onDelete={() => setConfirmWin(win)}
+                  onImageClick={setLightboxImageId}
                   onPatch={(patch) => patchWin(win.id, patch)}
                   onToggleCollapse={() => patchWin(win.id, { collapsed: !win.collapsed })}
                 />
@@ -979,22 +1155,112 @@ export function BoardPage() {
           )}
         </div>
 
+        <div className="board-windows-panel" onPointerDown={(e) => e.stopPropagation()}>
+          <div className="board-windows-panel-head">
+            <span>{m.board.windowsList}</span>
+            <span className="board-windows-count">{wins.length}</span>
+          </div>
+          <div className={`board-windows-list${dragWinId ? ' is-dragging' : ''}`} role="list" aria-label={m.board.windowsList} ref={winListRef}>
+            {dragGhost && (
+              <div
+                ref={dragGhostRef}
+                className="board-window-ghost"
+                style={{ width: dragGhost.width, height: dragGhost.height, transform: `translateY(${dragGhost.top}px)` }}
+                aria-hidden="true"
+              >
+                <span className="board-window-item-dot" />
+                <span className="board-window-item-title">{dragGhost.label}</span>
+              </div>
+            )}
+            {wins.length === 0 ? (
+              <div className="board-windows-empty">{m.board.noWindows}</div>
+            ) : (
+              wins.map((win) => {
+                const label = win.title.trim() || m.window.defaultTitle;
+                const active = selected === win.id || editing === win.id;
+                const dragging = dragWinId === win.id;
+                const over = dragOverWinId === win.id && dragWinId !== null && dragWinId !== win.id;
+                return (
+                  <div
+                    key={win.id}
+                    role="listitem"
+                    data-win-item={win.id}
+                    className={`board-window-item${active ? ' is-active' : ''}${dragging ? ' is-dragging' : ''}${over ? ' is-over' : ''}`}
+                    title={label}
+                  >
+                    <button
+                      type="button"
+                      className="board-window-item-main"
+                      onClick={() => {
+                        setSelected(win.id);
+                        setEditing(null);
+                        setPan((p) => {
+                          const el = viewportRef.current;
+                          if (!el) return p;
+                          const rect = el.getBoundingClientRect();
+                          const h = heightOf(win);
+                          const targetX = rect.width / 2 - (win.x + win.width / 2) * scaleRef.current;
+                          const targetY = rect.height / 2 - (win.y + h / 2) * scaleRef.current;
+                          return { x: Math.round(targetX), y: Math.round(targetY) };
+                        });
+                      }}
+                    >
+                      <span
+                        className="board-window-dot-handle"
+                        role="button"
+                        aria-label={m.board.dragWindow}
+                        title={m.board.dragWindow}
+                        onPointerDown={(e) => startWinListDrag(e, win.id)}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <span className="board-window-item-dot" aria-hidden="true" />
+                      </span>
+                      <span className="board-window-item-title">{label}</span>
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
         <div className="board-tools" onPointerDown={(e) => e.stopPropagation()}>
-          <IconButton icon={Plus} label={m.board.createWindow} size="lg" onClick={addWindow} />
-          <IconButton
-            icon={PinIcon}
-            label={m.board.placePin}
-            active={tool === 'pin'}
-            onClick={() => setTool((t) => (t === 'pin' ? 'select' : 'pin'))}
-          />
-          <IconButton
-            icon={Scissors}
-            label={m.board.scissors}
-            active={tool === 'scissors'}
-            onClick={() => setTool((t) => (t === 'scissors' ? 'select' : 'scissors'))}
-          />
+          <div className="board-tools-group">
+            <IconButton icon={Plus} label={m.board.createWindow} size="lg" onClick={addWindow} />
+            <IconButton
+              icon={PinIcon}
+              label={m.board.placePin}
+              active={tool === 'pin'}
+              onClick={() => setTool((t) => (t === 'pin' ? 'select' : 'pin'))}
+            />
+            <IconButton
+              icon={Scissors}
+              label={m.board.scissors}
+              active={tool === 'scissors'}
+              onClick={() => setTool((t) => (t === 'scissors' ? 'select' : 'scissors'))}
+            />
+          </div>
+          {selectedWin && (
+            <div className="board-tools-group board-tools-actions">
+              <IconButton
+                icon={Pencil}
+                label={m.common.edit}
+                onClick={() => {
+                  setSelected(selectedWin.id);
+                  setEditing(selectedWin.id);
+                  if (selectedWin.collapsed) patchWin(selectedWin.id, { collapsed: false });
+                }}
+              />
+              <IconButton icon={Copy} label={m.common.duplicate} onClick={() => duplicateWin(selectedWin)} />
+              <IconButton icon={Trash2} label={m.common.delete} danger onClick={() => setConfirmWin(selectedWin)} />
+            </div>
+          )}
         </div>
       </div>
+
+      {lightboxImageId && (
+        <ImageLightbox imageId={lightboxImageId} onClose={() => setLightboxImageId(null)} />
+      )}
 
       <ConfirmDialog
         open={Boolean(confirmWin)}

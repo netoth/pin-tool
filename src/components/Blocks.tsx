@@ -1,19 +1,68 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Download, FileText, X } from 'lucide-react';
 import type { Block } from '../types';
-import { useImageUrl } from '../lib/images';
+import { downloadImage, useImageUrl } from '../lib/images';
 import { downloadFile, formatFileSize } from '../lib/files';
 import { useI18n } from '../i18n';
 import { toast } from '../lib/toast';
 
-function ImageBlock({ imageId, onRemove }: { imageId: string; onRemove?: () => void }) {
+function ImageBlock({
+  imageId,
+  onRemove,
+  onOpen,
+}: {
+  imageId: string;
+  onRemove?: () => void;
+  onOpen?: () => void;
+}) {
   const { m } = useI18n();
   const url = useImageUrl(imageId);
   return (
-    <div className="block-image">
+    <div
+      className={`block-image${onOpen ? ' is-openable' : ''}${onRemove ? ' has-remove' : ''}`}
+      role={onOpen ? 'button' : undefined}
+      tabIndex={onOpen ? 0 : undefined}
+      onClick={
+        onOpen
+          ? (e) => {
+              e.stopPropagation();
+              onOpen();
+            }
+          : undefined
+      }
+      onKeyDown={
+        onOpen
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onOpen();
+              }
+            }
+          : undefined
+      }
+    >
       {url ? <img src={url} alt="" draggable={false} /> : <div className="block-image-placeholder" />}
+      <button
+        className="block-image-download"
+        onClick={(e) => {
+          e.stopPropagation();
+          void downloadImage(imageId).catch(() => toast(m.errors.imageMissing, 'error'));
+        }}
+        aria-label={m.common.download}
+        title={m.common.download}
+      >
+        <Download size={14} />
+      </button>
       {onRemove && (
-        <button className="block-remove" onClick={onRemove} aria-label={m.common.removeImage} title={m.common.removeImage}>
+        <button
+          className="block-remove"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove();
+          }}
+          aria-label={m.common.removeImage}
+          title={m.common.removeImage}
+        >
           <X size={14} />
         </button>
       )}
@@ -155,7 +204,7 @@ export function BlockEditor({
   );
 }
 
-export function BlockView({ blocks }: { blocks: Block[] }) {
+export function BlockView({ blocks, onImageClick }: { blocks: Block[]; onImageClick?: (imageId: string) => void }) {
   return (
     <div className="blocks blocks-view">
       {blocks.map((block) => {
@@ -166,9 +215,43 @@ export function BlockView({ blocks }: { blocks: Block[] }) {
             </p>
           ) : null;
         }
-        if (block.type === 'image') return <ImageBlock key={block.id} imageId={block.imageId} />;
+        if (block.type === 'image') {
+          return (
+            <ImageBlock
+              key={block.id}
+              imageId={block.imageId}
+              onOpen={onImageClick ? () => onImageClick(block.imageId) : undefined}
+            />
+          );
+        }
         return <FileBlock key={block.id} fileId={block.fileId} name={block.name} size={block.size} />;
       })}
+    </div>
+  );
+}
+
+/** Full-screen view of an image, opened by tapping it in a non-editing window. */
+export function ImageLightbox({ imageId, onClose }: { imageId: string; onClose: () => void }) {
+  const { m } = useI18n();
+  const url = useImageUrl(imageId);
+  return (
+    <div className="lightbox" role="dialog" aria-modal="true" aria-label={m.common.image} onClick={onClose}>
+      <div className="lightbox-actions" onClick={(e) => e.stopPropagation()}>
+        <button
+          className="lightbox-action"
+          onClick={() => void downloadImage(imageId).catch(() => toast(m.errors.imageMissing, 'error'))}
+          aria-label={m.common.download}
+          title={m.common.download}
+        >
+          <Download size={20} />
+        </button>
+        <button className="lightbox-action" onClick={onClose} aria-label={m.common.close} title={m.common.close}>
+          <X size={22} />
+        </button>
+      </div>
+      <div className="lightbox-image" onClick={(e) => e.stopPropagation()}>
+        {url ? <img src={url} alt="" draggable={false} /> : <div className="block-image-placeholder" />}
+      </div>
     </div>
   );
 }

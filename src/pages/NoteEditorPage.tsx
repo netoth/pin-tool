@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ImagePlus, Paperclip, Plus, Trash2 } from 'lucide-react';
 import type { Block, Note } from '../types';
-import { db, deleteNoteCascade, newId, updateNote } from '../db';
+import { db, deleteNoteCascade, isNoteEmpty, newId, updateNote } from '../db';
 import { BlockEditor } from '../components/Blocks';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { importImage } from '../lib/images';
@@ -32,6 +32,11 @@ export function NoteEditorPage() {
 
   const saveRef = useRef(
     debounce((noteId: string, nextTitle: string, nextBlocks: Block[]) => {
+      // A blank note is a draft: it is removed when the editor is left, not saved.
+      if (isNoteEmpty(nextTitle, nextBlocks)) {
+        setSaving('saved');
+        return;
+      }
       updateNote(noteId, { title: nextTitle, blocks: nextBlocks })
         .then(() => setSaving('saved'))
         .catch(() => toast(messages().editor.saveError, 'error'));
@@ -59,7 +64,11 @@ export function NoteEditorPage() {
       alive = false;
       saveRef.current.cancel();
       if (loadedRef.current) {
-        updateNote(id, { title: titleRef.current, blocks: blocksRef.current }).catch(() => undefined);
+        if (isNoteEmpty(titleRef.current, blocksRef.current)) {
+          deleteNoteCascade(id).catch(() => undefined);
+        } else {
+          updateNote(id, { title: titleRef.current, blocks: blocksRef.current }).catch(() => undefined);
+        }
       }
     };
   }, [id, navigate]);

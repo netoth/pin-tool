@@ -86,6 +86,21 @@ export async function getImageUrl(id: string): Promise<string | null> {
   return url;
 }
 
+export async function downloadImage(id: string): Promise<void> {
+  const rec = await db.images.get(id);
+  if (!rec) throw new Error(messages().errors.imageMissing);
+  const url = URL.createObjectURL(rec.blob);
+  const ext = rec.mime === 'image/jpeg' ? 'jpg' : rec.mime === 'image/png' ? 'png' : 'webp';
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `pin-tool-image-${id.slice(0, 10)}.${ext}`;
+  a.rel = 'noopener';
+  document.body.append(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function useImageUrl(id: string | undefined): string | null {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Inbox, Languages, MonitorSmartphone, NotebookPen, Pin, Plus, SunMoon } from 'lucide-react';
-import { db, createNote, deleteNoteCascade, duplicateNote } from '../db';
+import { db, createNote, deleteNoteCascade, duplicateNote, isBoardEmpty, isNoteEmpty } from '../db';
 import { pluralize, useI18n, fill } from '../i18n';
 import { useLive } from '../lib/useLive';
 import type { NoteOrBoard } from '../types';
@@ -55,10 +55,14 @@ export function NotesPage({ initialPairPin, onPairLinkClose }: NotesPageProps) {
   const edges = useLive(() => db.edges.filter((e) => !e.deletedAt).toArray(), [], []);
 
   const list = useMemo(() => {
-    const sorted = [...notes].sort((a, b) => b.updatedAt - a.updatedAt);
+    // Drafts created by a tap on "Create" never show up in the list.
+    const visible = notes.filter((n) =>
+      n.kind === 'note' ? !isNoteEmpty(n.title, n.blocks) : !isBoardEmpty(n.title, windows, pins),
+    );
+    const sorted = visible.sort((a, b) => b.updatedAt - a.updatedAt);
     if (filter === 'all') return sorted;
     return sorted.filter((n) => n.kind === filter);
-  }, [notes, filter]);
+  }, [notes, windows, pins, filter]);
 
   const open = (note: NoteOrBoard) => {
     navigate(note.kind === 'note' ? `/note/${note.id}` : `/board/${note.id}`);
